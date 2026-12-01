@@ -1,0 +1,52 @@
+Pandora RTMPose WholeBody Demo
+
+RTMPose WholeBody and RTMDet person detectors (upstream code and checkpoints)
+  OpenMMLab MMPose (https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose) and
+  MMDetection (https://github.com/open-mmlab/mmdetection), licensed under the Apache License 2.0.
+  See LICENSES/Apache-2.0.txt.
+  Model files are distributed separately on Hugging Face (APLUX-Pandora/RTMPose_WholeBody).
+  Upstream checkpoints verified by SHA-256 prefix:
+  - rtmpose_t_wb270e: rtmpose-t_simcc-ucoco_dw-ucoco_270e-256x192-dcf277bf_20230728.pth
+  - rtmpose_s_wb270e: rtmpose-s_simcc-ucoco_dw-ucoco_270e-256x192-3fd922c8_20230728.pth
+  - rtmpose_m_wb270e: rtmpose-m_simcc-ucoco_dw-ucoco_270e-256x192-c8b76419_20230728.pth
+  - rtmpose_l_wb270e: rtmpose-l_simcc-ucoco_dw-ucoco_270e-256x192-4d6dfc62_20230728.pth
+  - rtmpose_l_wb270e_384x288: rtmpose-l_simcc-ucoco_dw-ucoco_270e-384x288-2438fd99_20230728.pth
+  - rtmdet_m_person: rtmdet_m_8xb32-100e_coco-obj365-person-235e8209.pth
+  - rtmdet_nano_person: rtmdet_nano_8xb32-100e_coco-obj365-person-05d8511e.pth
+  The upstream checkpoints were trained on COCO-WholeBody, UBody, Objects365, and COCO;
+  this repository does not include these datasets, and dataset terms are governed by their
+  respective upstream providers.
+
+Pandora GStreamer components (libgstpandoraoverlay.so, libgstpandorartmpose.so, and gstreamer/basics)
+  Licensed under the Apache License 2.0. See LICENSES/Apache-2.0.txt.
+
+Qualcomm QNN runtime
+  See sdk/lib/qnn248/LICENSE.pdf and sdk/lib/qnn248/NOTICE.txt for runtime terms and notices.
+
+OpenSSL
+  Statically linked into the native SDK via model crypto. See LICENSES/OpenSSL-copyright.txt and LICENSES/Apache-2.0.txt.
+
+JSON for Modern C++
+  Used in the native SDK. See LICENSES/nlohmann-json-copyright.txt.
+
+Pandora Runtime and QNN Runtime integration
+  Copyright and license information shipped with the Runtime wheel and maintained with the
+  runtime components. See LICENSES/Apache-2.0.txt.
+
+Aidlux LMS
+  Installed separately on the device.
+
+Sample image (examples/assets/street.jpg)
+  "Street view in the quite Utrechtsestraat with people walking & talking" by Fons Heijnsbroek via Wikimedia Commons
+  (https://commons.wikimedia.org/wiki/File:Street_view_in_the_quite_Utrechtsestraat_with_people_walking_%26_talking;_free_photo_Amsterdam,_Fons_Heijnsbroek_12-10-2021.jpg), downscaled to 1920 px wide.
+  Dedicated to the public domain under CC0 1.0 Universal. See LICENSES/CC0-1.0.txt.
+
+Sample image (examples/assets/bus_stop.jpg)
+  "Moscow, Paveletskaya Square, people at bus stop Sept 2025 01" by Retired electrician via Wikimedia Commons
+  (https://commons.wikimedia.org/wiki/File:Moscow,_Paveletskaya_Square,_people_at_bus_stop_Sept_2025_01.jpg), downscaled to 1920 px wide.
+  Dedicated to the public domain under CC0 1.0 Universal. See LICENSES/CC0-1.0.txt.
+
+Sample image (examples/assets/canal_path.jpg)
+  "People, walking over the gravel path along the canal Kattenburgervaart" by Fons Heijnsbroek via Wikimedia Commons
+  (https://commons.wikimedia.org/wiki/File:People,_walking_over_the_gravel_path_along_the_canal_Kattenburgervaart;_free_photo_Amsterdam_city,_Fons_Heijnsbroek_01-2022.jpg), downscaled to 1920 px wide.
+  Dedicated to the public domain under CC0 1.0 Universal. See LICENSES/CC0-1.0.txt.

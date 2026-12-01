@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RTMPose WholeBody</title>
+  <link rel="icon" type="image/svg+xml" href="/static/pandora-mark.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <h1>RTMPose WholeBody</h1>
+    <div class="brand"><img class="logo" src="/static/logo.png" alt="APLUX"><span class="divider"></span><img class="mark" src="/static/pandora-mark.svg" alt=""><span class="name">Pandora</span></div>
+  </header>
+  <main>
+    <div class="session-bar">
+      <nav class="tabs" aria-label="Mode"><a id="single-tab" href="/">Single image</a><a id="video-tab" href="/video">Video streams</a></nav>
+      <div class="model-bar" aria-label="Models">
+        <label>Pose <select id="model" disabled></select></label>
+        <label>Detector <select id="detector" disabled></select></label>
+        <label>Precision <select id="precision" disabled></select></label>
+      </div>
+      <div class="connection"><span id="indicator" class="dot"></span><span id="connection">Connecting</span><span class="connection-note">On-device 133-kpt whole-body pose</span></div>
+    </div>
+    <div class="workspace">
+      <div id="loading" class="loading" role="status" aria-live="polite"><span class="loading-ring" aria-hidden="true"></span><strong id="loading-title">Initializing</strong><span id="loading-note">Loading models onto the NPU…</span></div>
+      <section class="pane source-pane" aria-label="Input image">
+        <div class="pane-header"><div><label>Input</label><strong id="input-title">Choose an image</strong></div>
+          <div class="header-actions"><label class="text-button upload">Upload<input id="upload" type="file" accept="image/jpeg,image/png,image/webp" hidden></label><button id="clear" class="text-button" disabled>Clear</button></div></div>
+        <div class="samples" id="samples" aria-label="Sample images"></div>
+        <div class="input-wrap" id="input-wrap"><div id="input-placeholder" class="placeholder"><span class="placeholder-icon" aria-hidden="true">▣</span><p>Pick a sample or upload a photo.</p><span>JPEG, PNG or WebP, up to 16 megapixels.</span></div><div id="inputs" class="thumbs"></div></div>
+        <div class="pane-footer">
+          <label class="check"><input id="draw-boxes" type="checkbox" checked> Boxes</label>
+          <label class="slider">Score ≥ <input id="score" type="range" min="0.05" max="0.95" step="0.05" value="0.50"><span id="score-value">0.50</span></label>
+          <label class="slider">Kpt ≥ <input id="kpt" type="range" min="0.00" max="1.50" step="0.05" value="0.30"><span id="kpt-value">0.30</span></label>
+          <label class="slider">Max <select id="max-det"><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option><option value="16">16</option><option value="32" selected>32</option></select></label>
+        </div>
+      </section>
+      <section class="pane result-pane" aria-label="Poses">
+        <div class="pane-header"><div><label>Result</label><strong id="result-title">Whole-body poses</strong></div><span class="output-tag">133 KEYPOINTS</span></div>
+        <div class="result-wrap"><div id="result-placeholder" class="placeholder"><span class="placeholder-icon" aria-hidden="true">⌖</span><p>133-keypoint skeletons appear here.</p><span>Click Estimate to run RTMDet + RTMPose on the NPU.</span></div><div id="results" class="results"></div></div>
+        <div class="pane-footer"><span id="summary">Ready when you are</span><span id="legend" class="legend">—</span></div>
+      </section>
+    </div>
+    <div class="action-row"><div id="status" role="status" aria-live="polite">Loading models…</div><div class="buttons"><button id="estimate" class="button primary" disabled>Estimate <span aria-hidden="true">↗</span></button></div></div>
+    <div id="progress" class="progress" hidden><span></span></div>
+    <div class="metrics" aria-label="Pose estimation statistics">
+      <div><span>PERSONS</span><strong id="m-persons">—</strong></div>
+      <div><span>ESTIMATION TIME</span><strong id="m-time">—</strong></div>
+      <div class="metric-note" id="m-note">RTMDet person detection + RTMPose 133-kpt pose.<br>Measured on the device.</div>
+    </div>
+    <footer id="help">Picking a sample only fills the input; nothing runs until you click Estimate. Adjust Kpt ≥ or Boxes to redraw instantly. The Video streams tab runs up to 16 streams through GStreamer.</footer>
+  </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,433 @@
+#!/usr/bin/python3
+"""Video worker of the RTMPose WholeBody Web Demo: one GStreamer pipeline with pandorartmpose for up to 16 streams,
+served as two RTSP streams (/overview grid and /zoom selected stream).
+
+Control and statistics are served on 127.0.0.1 only, for demo/server.py to relay:
+  GET  /stats         JSON: state, per-stream frames/analyses/persons, output frames/bytes, CPU, memory, pipeline
+  POST /select?i=N    show stream N on /zoom
+  POST /stop          end the pipeline and exit
+
+`video_worker.py --probe FILE OUT.h264` checks an upload and writes its H.264 byte stream for looping.
+"""
+import argparse
+import json
+import os
+import resource
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import gi
+
+gi.require_version("Gst", "1.0")
+gi.require_version("GstApp", "1.0")
+gi.require_version("GstPbutils", "1.0")
+gi.require_version("GstRtspServer", "1.0")
+gi.require_version("GstVideo", "1.0")
+from gi.repository import GLib, Gst, GstApp, GstPbutils, GstRtspServer, GstVideo  # noqa: E402,F401
+
+ROOT = Path(__file__).resolve().parent.parent
+MAX_STREAMS = 16
+OVERVIEW = (1920, 1080)
+QUEUE = "queue max-size-buffers=2 max-size-bytes=0 max-size-time=0"
+ENCODE = "control-rate=constant idr-interval=30 target-bitrate={bitrate}"
+OUTPUTS = {"overview": 8_000_000, "zoom": 6_000_000}
+
+
+def board_profile():
+    keys = ["H264_DEC", "H264_ENC", "HW_CAPS", "COMPOSER", "COMPOSER_OPTS"]
+    script = '. "$1"; ' + "; ".join(f'printf "%s\\n" "${k}"' for k in keys)
+    out = subprocess.run(["bash", "-c", script, "_", str(ROOT / "gstreamer/basics/profile.sh")],
+                         capture_output=True, text=True, check=True).stdout.split("\n")
+    return dict(zip(keys, out))
+
+
+def probe(source, target):
+    Gst.init(None)
+    try:
+        info = GstPbutils.Discoverer.new(10 * Gst.SECOND).discover_uri(Gst.filename_to_uri(str(source)))
+    except GLib.Error:
+        return {"error": "Not a readable video file"}
+    videos = info.get_video_streams()
+    if not videos:
+        return {"error": "The file has no video"}
+    v = videos[0]
+    if not v.get_caps().to_string().startswith("video/x-h264"):
+        return {"error": "Only H.264 video is supported"}
+    if v.get_width() > 1920 or v.get_height() > 1088:
+        return {"error": "Use video up to 1920x1080"}
+    num, den = v.get_framerate_num(), v.get_framerate_denom()
+    if not num or not den:
+        num, den = 30, 1
+    pipe = Gst.parse_launch(
+        f'filesrc location="{source}" ! qtdemux ! h264parse config-interval=-1 '
+        f'! video/x-h264,stream-format=byte-stream,alignment=au ! filesink location="{target}"')
+    pipe.set_state(Gst.State.PLAYING)
+    msg = pipe.get_bus().timed_pop_filtered(120 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR)
+    pipe.set_state(Gst.State.NULL)
+    if msg is None or msg.type != Gst.MessageType.EOS:
+        return {"error": "Could not read the H.264 stream (use an mp4 file)"}
+    return {"width": v.get_width(), "height": v.get_height(), "framerate": f"{num}/{den}",
+            "seconds": round(info.get_duration() / Gst.SECOND, 1)}
+
+
+class Output:
+    """One RTSP mount fed with H.264 access units from an appsink; all clients share the same media."""
+
+    def __init__(self, server, mount):
+        self.sources = []
+        self.frames = self.bytes = 0
+        self.lock = threading.Lock()
+        factory = GstRtspServer.RTSPMediaFactory()
+        factory.set_launch("( appsrc name=src is-live=true format=time do-timestamp=true "
+                           "caps=video/x-h264,stream-format=byte-stream,alignment=au "
+                           "! h264parse ! rtph264pay name=pay0 pt=96 config-interval=-1 )")
+        factory.set_shared(True)
+        factory.connect("media-configure", self.on_media)
+        server.get_mount_points().add_factory(f"/{mount}", factory)
+
+    def on_media(self, factory, media):
+        src = media.get_element().get_by_name("src")
+        with self.lock:
+            self.sources.append(src)
+        media.connect("unprepared", self.on_unprepared, src)
+
+    def on_unprepared(self, media, src):
+        with self.lock:
+            if src in self.sources:
+                self.sources.remove(src)
+
+    def on_sample(self, sink):
+        sample = sink.emit("pull-sample")
+        if sample is None:
+            return Gst.FlowReturn.OK
+        buf = sample.get_buffer()
+        self.frames += 1
+        self.bytes += buf.get_size()
+        with self.lock:
+            targets = list(self.sources)
+        for src in targets:
+            copy = buf.copy()
+            copy.pts = copy.dts = Gst.CLOCK_TIME_NONE  # the RTSP media stamps buffers on arrival
+            src.emit("push-buffer", copy)
+        return Gst.FlowReturn.OK
+
+
+class Worker:
+    def __init__(self, config):
+        self.inputs = config["inputs"][:MAX_STREAMS]
+        self.estimators = config["estimators"]   # [{model, detector, name, detector_name, precision}]
+        self.score = float(config.get("score_threshold", 0.5))
+        self.max_det = int(config.get("max_detections", 32))
+        self.kpt_thr = float(config.get("keypoint_threshold", 0.3))
+        self.draw_boxes = bool(config.get("draw_boxes", False))
+        self.n = len(self.inputs)
+        self.grid = 1
+        while self.grid * self.grid < self.n:
+            self.grid += 1
+        self.zoom = 0
+        self.frames = [0] * self.n
+        self.analyses = [0] * self.n
+        self.persons = [0] * self.n
+        self.state = "starting"
+        self.error = None
+        self.pipeline = None
+        self.sel = None
+        self.outputs = {}
+        self.loop = GLib.MainLoop()
+        self.exit = threading.Event()
+        self.stream_map = {}   # (est_idx, pad_idx) -> input_idx
+        self.pipeline_text = self.build_pipeline()
+
+    def build_pipeline(self):
+        p = board_profile()
+        hw = p["HW_CAPS"]
+        w, h = OVERVIEW
+        g = self.grid
+        tw = (w // g) // 2 * 2
+        th = (h // g) // 2 * 2
+        parts = []
+        for k, est in enumerate(self.estimators):
+            parts.append(
+                f'pandorartmpose name=pose{k} model="{est["model"]}" detector="{est["detector"]}" '
+                f'precision={est["precision"]} score-threshold={self.score} max-detections={self.max_det} '
+                f'analysis-fps=10 post-messages=true'
+            )
+        mix_pads = " ".join(
+            f"sink_{i}::position=<{(i % g) * tw},{(i // g) * th}> sink_{i}::dimensions=<{tw},{th}>"
+            for i in range(self.n)
+        )
+        parts.append(
+            f'{p["COMPOSER"]} name=mix background=0 {p["COMPOSER_OPTS"]} {mix_pads} '
+            f'! {hw},width={w},height={h} ! {QUEUE} '
+            f'! {p["H264_ENC"]} {ENCODE.format(bitrate=OUTPUTS["overview"])} ! h264parse config-interval=-1 '
+            f'! video/x-h264,stream-format=byte-stream,alignment=au '
+            f'! appsink name=overview sync=true max-buffers=4 drop=false emit-signals=true'
+        )
+        # The hardware encoder stalls when its input caps change mid-stream (e.g., switching
+        # between different framerates). capssetter states one framerate; timestamps are untouched.
+        # No queue before the zoom encoder: hardware decoders reuse their few output buffers, and
+        # a frame held too long on this branch is overwritten by a later one.
+        parts.append(
+            f'input-selector name=sel sync-streams=false ! capssetter caps=video/x-raw,framerate=30/1 '
+            f'! {p["H264_ENC"]} {ENCODE.format(bitrate=OUTPUTS["zoom"])} ! h264parse config-interval=-1 '
+            f'! video/x-h264,stream-format=byte-stream,alignment=au '
+            f'! appsink name=zoom sync=true max-buffers=4 drop=false emit-signals=true'
+        )
+        pad_counts = [0] * len(self.estimators)
+        draw_boxes_s = "true" if self.draw_boxes else "false"
+        for i, item in enumerate(self.inputs):
+            if item["kind"] == "file":
+                rate = item.get("framerate", "30/1")
+                src = (f'multifilesrc name=src{i} loop=true '
+                       f'caps="video/x-h264,stream-format=byte-stream,framerate={rate}" ! h264parse ! identity sync=true')
+            elif item["kind"] == "rtsp":
+                src = f'rtspsrc name=src{i} protocols=tcp latency=200 ! rtph264depay ! h264parse'
+            else:
+                src = f'rtmp2src name=src{i} ! flvdemux ! h264parse'
+            est_idx = item.get("estimator")
+            if est_idx is not None:
+                pad_idx = pad_counts[est_idx]
+                pad_counts[est_idx] += 1
+                self.stream_map[(est_idx, pad_idx)] = i
+                pose_stage = (
+                    f'pose{est_idx}.sink_{pad_idx} pose{est_idx}.src_{pad_idx} ! {QUEUE} '
+                    f'! pandoraoverlay keypoint-threshold={self.kpt_thr} draw-boxes={draw_boxes_s} ! '
+                )
+            else:
+                pose_stage = ""
+            parts.append(
+                f'{src} ! {QUEUE} ! {p["H264_DEC"]} ! {hw} ! {QUEUE} ! {pose_stage}tee name=t{i} '
+                f't{i}. ! {QUEUE} ! mix.sink_{i} t{i}. ! {QUEUE} ! sel.sink_{i}'
+            )
+        return " ".join(parts)
+
+    def on_stream(self, index):
+        def probe_cb(pad, info):
+            self.frames[index] += 1
+            return Gst.PadProbeReturn.OK
+        return probe_cb
+
+    def size(self, index):
+        tee = self.pipeline.get_by_name(f"t{index}") if self.pipeline is not None else None
+        caps = tee.get_static_pad("sink").get_current_caps() if tee is not None else None
+        if caps is None:
+            return None
+        s = caps.get_structure(0)
+        return s.get_int("width")[1], s.get_int("height")[1]
+
+    def select(self, index):
+        if not 0 <= index < self.n:
+            return "No such stream"
+        current, wanted = self.size(self.zoom), self.size(index)
+        if current and wanted and current != wanted:
+            return (f"Stream {index + 1} is {wanted[0]}x{wanted[1]}; the zoom shows streams of "
+                    f"{current[0]}x{current[1]} only. Make it input 1 to zoom on streams of its size.")
+        self.zoom = index
+        GLib.idle_add(self._select, index)
+        return None
+
+    def _select(self, index):
+        if self.sel is not None:
+            self.sel.set_property("active-pad", self.sel.get_static_pad(f"sink_{index}"))
+            event = GstVideo.video_event_new_upstream_force_key_unit(Gst.CLOCK_TIME_NONE, True, 0)
+            self.pipeline.get_by_name("zoom").send_event(event)
+        return False
+
+    def stop(self):
+        self.exit.set()
+        GLib.idle_add(self._stop)
+
+    def _stop(self):
+        if self.state != "error":
+            self.state = "stopped"
+        if self.pipeline is not None:
+            self.pipeline.set_state(Gst.State.NULL)
+        self.loop.quit()
+        return False
+
+    def on_message(self, bus, message):
+        t = message.type
+        if t == Gst.MessageType.ELEMENT:
+            s = message.get_structure()
+            if s and s.get_name() == "pandora-poses":
+                src_name = message.src.get_name()
+                if src_name.startswith("pose"):
+                    try:
+                        est_idx = int(src_name[4:])
+                    except ValueError:
+                        return
+                    ok_s, pad_idx = s.get_uint("stream")
+                    ok_c, count = s.get_uint("count")
+                    if ok_s and ok_c:
+                        idx = self.stream_map.get((est_idx, pad_idx))
+                        if idx is not None:
+                            self.analyses[idx] += 1
+                            self.persons[idx] = count
+        elif t == Gst.MessageType.ERROR:
+            self.error = self.describe_error(message)
+            self.state = "error"
+            GLib.idle_add(self._stop)
+        elif t == Gst.MessageType.EOS:
+            GLib.idle_add(self._stop)
+        elif t == Gst.MessageType.STATE_CHANGED and message.src is self.pipeline:
+            if message.parse_state_changed()[1] == Gst.State.PLAYING:
+                self.state = "playing"
+
+    def describe_error(self, message):
+        err, _ = message.parse_error()
+        name = message.src.get_name() if message.src else "pipeline"
+        for k, est in enumerate(self.estimators):
+            if name == f"pose{k}":
+                name = f"{est['name']} ({est['precision']})"
+        note = " (the board decodes at most 16 streams at a time)" if "Codec2" in err.message else ""
+        return f"{name}: {err.message}{note}"
+
+    def run(self, rtsp_port):
+        Gst.init(None)
+        server = GstRtspServer.RTSPServer()
+        server.set_service(str(rtsp_port))
+        self.outputs = {name: Output(server, name) for name in OUTPUTS}
+        if server.attach(None) == 0:
+            self.state, self.error = "error", f"RTSP port {rtsp_port} is in use"
+            return
+        self.pipeline = Gst.parse_launch(self.pipeline_text)
+        for i, item in enumerate(self.inputs):
+            loc = item["path"] if item["kind"] == "file" else item["url"]
+            self.pipeline.get_by_name(f"src{i}").set_property("location", loc)
+        self.sel = self.pipeline.get_by_name("sel")
+        for name, output in self.outputs.items():
+            self.pipeline.get_by_name(name).connect("new-sample", output.on_sample)
+        for i in range(self.n):
+            self.pipeline.get_by_name(f"t{i}").get_static_pad("sink").add_probe(
+                Gst.PadProbeType.BUFFER, self.on_stream(i))
+        bus = self.pipeline.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message", self.on_message)
+        if self.pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+            message = bus.pop_filtered(Gst.MessageType.ERROR)
+            self.state, self.error = "error", self.describe_error(message) if message else "The pipeline cannot start"
+            self.pipeline.set_state(Gst.State.NULL)
+            return
+        self.loop.run()
+
+    def stats(self, system):
+        outputs = {name: {"frames": o.frames, "bytes": o.bytes, "clients": len(o.sources)}
+                   for name, o in self.outputs.items()}
+        return dict(
+            system, state=self.state, error=self.error, grid=self.grid, zoom=self.zoom,
+            streams=[{"name": item["name"], "persons": self.persons[i], "frames": self.frames[i],
+                      "analyses": self.analyses[i], "estimator": item.get("estimator")}
+                     for i, item in enumerate(self.inputs)],
+            estimators=[{"name": e["name"], "detector": e["detector_name"], "precision": e["precision"]}
+                        for e in self.estimators],
+            outputs=outputs, overview_size=list(OVERVIEW),
+            pipeline=self.pipeline_text,
+        )
+
+
+class System:
+    def __init__(self):
+        self.last = self.read()
+
+    @staticmethod
+    def read():
+        cores = []
+        with open("/proc/stat") as f:
+            for line in f:
+                if line.startswith("cpu"):
+                    v = [int(x) for x in line.split()[1:8]]
+                    cores.append((sum(v), v[3] + v[4]))
+        return cores
+
+    def sample(self):
+        now = self.read()
+        loads = [round(100 * ((t1 - t0) - (i1 - i0)) / (t1 - t0)) if t1 > t0 else 0
+                 for (t0, i0), (t1, i1) in zip(self.last, now)]
+        self.last = now
+        mem = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                key, value = line.split(":", 1)
+                mem[key] = int(value.split()[0]) * 1024
+        rss = 0
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    rss = int(line.split()[1]) * 1024
+        return {"cpu": loads[0], "cores": loads[1:], "memory": {
+            "total": mem["MemTotal"], "used": mem["MemTotal"] - mem["MemAvailable"], "worker": rss}}
+
+
+def serve(worker, port):
+    system = System()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _json(self, data, code=200):
+            body = json.dumps(data).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if urlparse(self.path).path == "/stats":
+                return self._json(worker.stats(system.sample()))
+            return self._json({"error": "not found"}, 404)
+
+        def do_POST(self):
+            url = urlparse(self.path)
+            if url.path == "/select":
+                error = worker.select(int(parse_qs(url.query).get("i", ["0"])[0]))
+                return self._json({"zoom": worker.zoom, "error": error}, 409 if error else 200)
+            if url.path == "/stop":
+                worker.stop()
+                return self._json({"state": "stopping"})
+            return self._json({"error": "not found"}, 404)
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def exit_with_server(worker):
+    while os.read(0, 4096):
+        pass
+    worker.stop()
+    time.sleep(5)
+    os._exit(1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--port", type=int, help="control port on 127.0.0.1")
+    parser.add_argument("--rtsp-port", type=int, default=8554)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--probe", nargs=2, metavar=("FILE", "OUT"))
+    args = parser.parse_args()
+    if args.probe:
+        print(json.dumps(probe(*args.probe)))
+        return
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    target = 65536 if hard == resource.RLIM_INFINITY else min(65536, hard)
+    if soft < target:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+    worker = Worker(json.loads(args.config.read_text()))
+    serve(worker, args.port)
+    threading.Thread(target=exit_with_server, args=(worker,), daemon=True).start()
+    worker.run(args.rtsp_port)
+    worker.exit.wait(600 if worker.state == "error" else 1)
+    sys.exit(1 if worker.state == "error" else 0)
+
+
+if __name__ == "__main__":
+    main()
