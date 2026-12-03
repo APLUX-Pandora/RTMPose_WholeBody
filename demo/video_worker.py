@@ -3,16 +3,20 @@
 served as two RTSP streams (/overview grid and /zoom selected stream).
 
 Control and statistics are served on 127.0.0.1 only, for demo/server.py to relay:
-  GET  /stats         JSON: state, per-stream frames/analyses/persons, output frames/bytes, CPU, memory, pipeline
-  POST /select?i=N    show stream N on /zoom
-  POST /stop          end the pipeline and exit
+  GET  /stats                  JSON: state, per-stream frames/analyses/persons, output frames/bytes, CPU, memory, pipeline
+  POST /select?i=N             show stream N on /zoom
+  POST /analysis-fps?fps=N     update pandorartmpose analysis-fps live on all active estimators
+  POST /stop                   end the pipeline and exit
 
 `video_worker.py --probe FILE OUT.h264` checks an upload and writes its H.264 byte stream for looping.
 """
 import argparse
+import fcntl
 import json
+import mmap
 import os
 import resource
+import struct
 import subprocess
 import sys
 import threading
@@ -24,11 +28,12 @@ from urllib.parse import parse_qs, urlparse
 import gi
 
 gi.require_version("Gst", "1.0")
+gi.require_version("GstAllocators", "1.0")
 gi.require_version("GstApp", "1.0")
 gi.require_version("GstPbutils", "1.0")
 gi.require_version("GstRtspServer", "1.0")
 gi.require_version("GstVideo", "1.0")
-from gi.repository import GLib, Gst, GstApp, GstPbutils, GstRtspServer, GstVideo  # noqa: E402,F401
+from gi.repository import GLib, Gst, GstAllocators, GstApp, GstPbutils, GstRtspServer, GstVideo  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_STREAMS = 16
@@ -36,6 +41,109 @@ OVERVIEW = (1920, 1080)
 QUEUE = "queue max-size-buffers=2 max-size-bytes=0 max-size-time=0"
 ENCODE = "control-rate=constant idr-interval=30 target-bitrate={bitrate}"
 OUTPUTS = {"overview": 8_000_000, "zoom": 6_000_000}
+
+_DMA_BUF_IOCTL_SYNC = 0x40086200
+_DMA_BUF_SYNC_START_RW = struct.pack("Q", 0 | 3)
+_DMA_BUF_SYNC_END_RW = struct.pack("Q", 4 | 3)
+
+# Compact 5x7 bitmap font for the top-right FPS HUD (0-9, ., /, f, p, s, ·, space).
+_FONT_5X7 = {
+    "0": (0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E),
+    "1": (0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E),
+    "2": (0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F),
+    "3": (0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E),
+    "4": (0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02),
+    "5": (0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E),
+    "6": (0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E),
+    "7": (0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08),
+    "8": (0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E),
+    "9": (0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C),
+    ".": (0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C),
+    "/": (0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10),
+    "f": (0x06, 0x09, 0x08, 0x1E, 0x08, 0x08, 0x08),
+    "p": (0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10),
+    "s": (0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E),
+    "·": (0x00, 0x00, 0x00, 0x0C, 0x0C, 0x00, 0x00),
+    " ": (0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+}
+
+
+def _render_hud_badge(text, scale):
+    """Pre-render a shaded top-right HUD badge into NV12 Y rows and a neutral UV row."""
+    pad_x = 3 * scale
+    pad_y = 2 * scale
+    char_w = 6 * scale
+    bw = (len(text) * char_w - scale + 2 * pad_x + 1) & ~1
+    bh = (7 * scale + 2 * pad_y + 1) & ~1
+    bg, fg = 28, 245
+    grid = [bytearray([bg] * bw) for _ in range(bh)]
+    for ci, ch in enumerate(text):
+        glyph = _FONT_5X7.get(ch, _FONT_5X7[" "])
+        gx = pad_x + ci * char_w
+        for gy, bits in enumerate(glyph):
+            if not bits:
+                continue
+            y0 = pad_y + gy * scale
+            for bx in range(5):
+                if bits & (1 << (4 - bx)):
+                    x0 = gx + bx * scale
+                    for dy in range(scale):
+                        grid[y0 + dy][x0:x0 + scale] = bytes([fg]) * scale
+    return bw, bh, tuple(bytes(r) for r in grid), bytes([128]) * bw
+
+
+def _blit_hud_nv12(buf, badge):
+    """Draw a pre-rendered HUD badge into the top-right corner of an NV12 buffer in-place."""
+    if badge is None or buf.n_memory() < 1:
+        return
+    vmeta = GstVideo.buffer_get_video_meta(buf)
+    if vmeta is None or vmeta.n_planes < 2:
+        return
+    w, h = vmeta.width, vmeta.height
+    bw, bh, y_rows, uv_row = badge
+    margin = max(8, (h // 64) & ~1)
+    x0 = (w - bw - margin) & ~1
+    y0 = margin & ~1
+    if x0 < 0 or y0 + bh > h:
+        return
+    s0, o0 = vmeta.stride[0], vmeta.offset[0]
+    s1, o1 = vmeta.stride[1], vmeta.offset[1]
+    total = max(o0 + s0 * h, o1 + s1 * (h // 2))
+    mem = buf.get_memory(0)
+    if GstAllocators.is_fd_memory(mem):
+        fd = GstAllocators.fd_memory_get_fd(mem)
+        try:
+            fcntl.ioctl(fd, _DMA_BUF_IOCTL_SYNC, _DMA_BUF_SYNC_START_RW)
+        except OSError:
+            pass
+        try:
+            with mmap.mmap(fd, total, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE) as mm:
+                for dy, row in enumerate(y_rows):
+                    pos = o0 + (y0 + dy) * s0 + x0
+                    mm[pos:pos + bw] = row
+                for dy in range(bh // 2):
+                    pos = o1 + ((y0 // 2) + dy) * s1 + x0
+                    mm[pos:pos + bw] = uv_row
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                fcntl.ioctl(fd, _DMA_BUF_IOCTL_SYNC, _DMA_BUF_SYNC_END_RW)
+            except OSError:
+                pass
+    elif buf.is_writable():
+        ok, mapinfo = buf.map(Gst.MapFlags.READ | Gst.MapFlags.WRITE)
+        if ok:
+            try:
+                mv = memoryview(mapinfo.data)
+                for dy, row in enumerate(y_rows):
+                    pos = o0 + (y0 + dy) * s0 + x0
+                    mv[pos:pos + bw] = row
+                for dy in range(bh // 2):
+                    pos = o1 + ((y0 // 2) + dy) * s1 + x0
+                    mv[pos:pos + bw] = uv_row
+            finally:
+                buf.unmap(mapinfo)
 
 
 def board_profile():
@@ -48,6 +156,9 @@ def board_profile():
 
 def probe(source, target):
     Gst.init(None)
+    v4l2 = Gst.Registry.get().find_feature("v4l2h264dec", Gst.ElementFactory.__gtype__)
+    if v4l2 is not None:
+        v4l2.set_rank(Gst.Rank.NONE)
     try:
         info = GstPbutils.Discoverer.new(10 * Gst.SECOND).discover_uri(Gst.filename_to_uri(str(source)))
     except GLib.Error:
@@ -125,6 +236,7 @@ class Worker:
         self.max_det = int(config.get("max_detections", 32))
         self.kpt_thr = float(config.get("keypoint_threshold", 0.3))
         self.draw_boxes = bool(config.get("draw_boxes", False))
+        self.analysis_fps = float(config.get("analysis_fps", 120.0))
         self.n = len(self.inputs)
         self.grid = 1
         while self.grid * self.grid < self.n:
@@ -137,6 +249,10 @@ class Worker:
         self.error = None
         self.pipeline = None
         self.sel = None
+        self.hud_badges = [None] * self.n
+        self._hud_last_t = None
+        self._hud_last_frames = [0] * self.n
+        self._hud_last_analyses = [0] * self.n
         self.outputs = {}
         self.loop = GLib.MainLoop()
         self.exit = threading.Event()
@@ -155,7 +271,7 @@ class Worker:
             parts.append(
                 f'pandorartmpose name=pose{k} model="{est["model"]}" detector="{est["detector"]}" '
                 f'precision={est["precision"]} score-threshold={self.score} max-detections={self.max_det} '
-                f'analysis-fps=10 post-messages=true'
+                f'analysis-fps={self.analysis_fps:g} post-messages=true'
             )
         mix_pads = " ".join(
             f"sink_{i}::position=<{(i % g) * tw},{(i // g) * th}> sink_{i}::dimensions=<{tw},{th}>"
@@ -209,6 +325,11 @@ class Worker:
     def on_stream(self, index):
         def probe_cb(pad, info):
             self.frames[index] += 1
+            badge = self.hud_badges[index]
+            if badge is not None:
+                buf = info.get_buffer()
+                if buf is not None:
+                    _blit_hud_nv12(buf, badge)
             return Gst.PadProbeReturn.OK
         return probe_cb
 
@@ -237,6 +358,50 @@ class Worker:
             event = GstVideo.video_event_new_upstream_force_key_unit(Gst.CLOCK_TIME_NONE, True, 0)
             self.pipeline.get_by_name("zoom").send_event(event)
         return False
+
+    def set_analysis_fps(self, fps):
+        try:
+            fps = float(fps)
+        except (TypeError, ValueError):
+            return "Analysis FPS must be a number"
+        if not 0.1 <= fps <= 120.0:
+            return "Analysis FPS must be in [0.1, 120]"
+        self.analysis_fps = fps
+        GLib.idle_add(self._set_analysis_fps, fps)
+        return None
+
+    def _set_analysis_fps(self, fps):
+        if self.pipeline is not None:
+            for k in range(len(self.estimators)):
+                elem = self.pipeline.get_by_name(f"pose{k}")
+                if elem is not None:
+                    elem.set_property("analysis-fps", float(fps))
+        return False
+
+    def _update_hud(self):
+        if self.state not in ("starting", "playing") or self.pipeline is None:
+            return False
+        now = time.monotonic()
+        dt = now - self._hud_last_t
+        if dt <= 0:
+            return True
+        cur_frames = list(self.frames)
+        cur_analyses = list(self.analyses)
+        for i in range(self.n):
+            fps = (cur_frames[i] - self._hud_last_frames[i]) / dt
+            if self.inputs[i].get("estimator") is not None:
+                afps = (cur_analyses[i] - self._hud_last_analyses[i]) / dt
+                label = f"{fps:.1f} fps · {afps:.1f}/s"
+            else:
+                label = f"{fps:.1f} fps"
+            sz = self.size(i)
+            h = sz[1] if sz else 1080
+            scale = 4 if h >= 900 else (3 if h >= 600 else 2)
+            self.hud_badges[i] = _render_hud_badge(label, scale)
+        self._hud_last_t = now
+        self._hud_last_frames = cur_frames
+        self._hud_last_analyses = cur_analyses
+        return True
 
     def stop(self):
         self.exit.set()
@@ -313,13 +478,17 @@ class Worker:
             self.state, self.error = "error", self.describe_error(message) if message else "The pipeline cannot start"
             self.pipeline.set_state(Gst.State.NULL)
             return
+        self._hud_last_t = time.monotonic()
+        self._hud_last_frames = list(self.frames)
+        self._hud_last_analyses = list(self.analyses)
+        GLib.timeout_add(1000, self._update_hud)
         self.loop.run()
 
     def stats(self, system):
         outputs = {name: {"frames": o.frames, "bytes": o.bytes, "clients": len(o.sources)}
                    for name, o in self.outputs.items()}
         return dict(
-            system, state=self.state, error=self.error, grid=self.grid, zoom=self.zoom,
+            system, state=self.state, error=self.error, grid=self.grid, zoom=self.zoom, analysis_fps=self.analysis_fps,
             streams=[{"name": item["name"], "persons": self.persons[i], "frames": self.frames[i],
                       "analyses": self.analyses[i], "estimator": item.get("estimator")}
                      for i, item in enumerate(self.inputs)],
@@ -388,6 +557,10 @@ def serve(worker, port):
             if url.path == "/select":
                 error = worker.select(int(parse_qs(url.query).get("i", ["0"])[0]))
                 return self._json({"zoom": worker.zoom, "error": error}, 409 if error else 200)
+            if url.path == "/analysis-fps":
+                raw = parse_qs(url.query).get("fps", [""])[0]
+                error = worker.set_analysis_fps(raw)
+                return self._json({"analysis_fps": worker.analysis_fps, "error": error}, 409 if error else 200)
             if url.path == "/stop":
                 worker.stop()
                 return self._json({"state": "stopping"})

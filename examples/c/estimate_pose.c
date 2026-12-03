@@ -6,8 +6,8 @@
 #include <string.h>
 
 int main(int argc, char **argv) {
-    const char *pose_dir = (argc > 1) ? argv[1] : "models/rtmpose_m_wb270e";
-    const char *det_dir = (argc > 2) ? argv[2] : "models/rtmdet_m_person";
+    const char *pose_dir = (argc > 1) ? argv[1] : "models/rtmpose_s_wb270e";
+    const char *det_dir = (argc > 2) ? argv[2] : "models/rtmdet_nano_person";
 
     pandora_runtime_t *runtime = NULL;
     if (pandora_runtime_create(NULL, &runtime) != PANDORA_RUNTIME_OK) {

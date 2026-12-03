@@ -48,12 +48,18 @@ This installs the SDK, the Web Demo and the Hugging Face CLI. To use only the SD
 
 Each model is a folder with one `model.json`, and in it one model file per device and precision. Pose estimation uses a pose model and a person detector: download one of each. Download only what you use.
 
-The command below downloads `rtmpose_m_wb270e` and `rtmdet_m_person` in `w8a16` for QCS8550 (`model.json` and `.bin.aidem` for each). For other sizes or devices, see [Targets](docs/MODEL_SETUP.md#targets).
+The command below downloads `rtmpose_s_wb270e` and `rtmdet_nano_person` in `w8a16` for QCS8550 (`model.json` and `.bin.aidem` for each). For other sizes or devices, see [Targets](docs/MODEL_SETUP.md#targets).
 
 For a private model, run `hf auth login` first.
 
 ```bash
-hf download APLUX-Pandora/RTMPose_WholeBody --local-dir models --include "rtmpose_m_wb270e/model.json" --include "rtmpose_m_wb270e/qcs8550/w8a16/*" --include "rtmdet_m_person/model.json" --include "rtmdet_m_person/qcs8550/w8a16/*"
+hf download APLUX-Pandora/RTMPose_WholeBody --local-dir models --include "rtmpose_s_wb270e/model.json" --include "rtmpose_s_wb270e/qcs8550/w8a16/*" --include "rtmdet_nano_person/model.json" --include "rtmdet_nano_person/qcs8550/w8a16/*"
+```
+
+Download the sample videos for the Web Demo Video streams tab and GStreamer examples (`samples/videos/solo_dance.mp4` and `samples/videos/duo_workout.mp4`):
+
+```bash
+hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/videos/*"
 ```
 
 ## 3. Run the Web Demo
@@ -72,8 +78,8 @@ In the same environment, from the Demo root:
 from pandora_rtmpose_wholebody import PoseEstimationModel
 
 with PoseEstimationModel.from_pretrained(
-    "models/rtmpose_m_wb270e",
-    "models/rtmdet_m_person",
+    "models/rtmpose_s_wb270e",
+    "models/rtmdet_nano_person",
     precision="w8a16",
     detector_precision="w8a16",
 ) as model:

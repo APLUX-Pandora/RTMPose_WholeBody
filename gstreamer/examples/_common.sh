@@ -3,8 +3,8 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../basics/profile.sh"
 DEMO_ROOT=$(cd "$HERE/../.." && pwd)
-MODEL=${MODEL:-$DEMO_ROOT/models/rtmpose_m_wb270e}
-DETECTOR=${DETECTOR:-$DEMO_ROOT/models/rtmdet_m_person}
+MODEL=${MODEL:-$DEMO_ROOT/models/rtmpose_s_wb270e}
+DETECTOR=${DETECTOR:-$DEMO_ROOT/models/rtmdet_nano_person}
 PRECISION=${PRECISION:-w8a16}
 SCORE_THRESHOLD=${SCORE_THRESHOLD:-0.5}
 MAX_DETECTIONS=${MAX_DETECTIONS:-32}
@@ -32,7 +32,7 @@ show_errors() { grep -m3 -E "ERROR|error:|refused|not licensed" "$1" >&2 || true
 # loop_source INPUT.mp4: sets SRC to a source that plays the video in a loop in real time.
 loop_source() {
   local h264="${1%.*}.h264" rate
-  rate=$(gst-discoverer-1.0 "$1" 2> /dev/null | grep -m1 -oE "Frame rate: [0-9]+/[0-9]+" | cut -d" " -f3)
+  rate=$(GST_PLUGIN_FEATURE_RANK="${H264_DEC}:MAX" gst-discoverer-1.0 "$1" 2> /dev/null | grep -m1 -oE "Frame rate: [0-9]+/[0-9]+" | cut -d" " -f3)
   [ -n "$rate" ] && [ "${rate%/*}" != 0 ] || rate=30/1
   [ -s "$h264" ] || gst-launch-1.0 -q filesrc location="$1" ! qtdemux ! h264parse \
     ! video/x-h264,stream-format=byte-stream,alignment=au ! filesink location="$h264" > /dev/null 2>&1 \

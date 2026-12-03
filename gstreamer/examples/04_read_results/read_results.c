@@ -1,7 +1,9 @@
 /* 04 Read whole-body poses of pandorartmpose in your own C code.
  *
- * Builds the pipeline of 01 without the encoder, and reads GstVideoRegionOfInterestMeta
- * (ObjectDetection + PoseEstimation) on every 30th frame in a pad probe.
+ * Builds the pipeline of 01 without the encoder (hardware-decoded NV12 GBM feeding directly
+ * into pandorartmpose on its fused NV12 NEON fast path, without videoconvert to RGB), and
+ * reads GstVideoRegionOfInterestMeta (ObjectDetection + PoseEstimation) on every 30th frame
+ * in a pad probe.
  *   build:  gstreamer/examples/04_read_results/build.sh
  *   usage:  gstreamer/examples/04_read_results/read_results [INPUT.mp4=bus_stop.mp4]
  *   env:    MODEL, DETECTOR, PRECISION, SCORE_THRESHOLD, MAX_DETECTIONS (as in 01)
@@ -105,8 +107,8 @@ int main(int argc, char **argv) {
     gchar *cmd = g_strdup_printf(". '%s/../basics/profile.sh'; printf '%%s ! %%s' \"$H264_DEC\" \"$HW_CAPS\"", examples);
     gchar *decoder = shell(cmd);
     g_free(cmd);
-    gchar *default_model = g_build_filename(examples, "..", "..", "models", "rtmpose_m_wb270e", NULL);
-    gchar *default_det = g_build_filename(examples, "..", "..", "models", "rtmdet_m_person", NULL);
+    gchar *default_model = g_build_filename(examples, "..", "..", "models", "rtmpose_s_wb270e", NULL);
+    gchar *default_det = g_build_filename(examples, "..", "..", "models", "rtmdet_nano_person", NULL);
     const char *model = getenv("MODEL") ? getenv("MODEL") : default_model;
     const char *det = getenv("DETECTOR") ? getenv("DETECTOR") : default_det;
     const char *prec = getenv("PRECISION") ? getenv("PRECISION") : "w8a16";

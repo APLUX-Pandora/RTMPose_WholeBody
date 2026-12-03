@@ -59,6 +59,7 @@ DETECTOR_ORDER = [
     "rtmdet_m_person",
 ]
 PRECISIONS = ("w8a16", "w8a8", "fp16")
+SAMPLE_VIDEO_ORDER = ("solo_dance.mp4", "duo_workout.mp4")
 
 
 def _samples():
@@ -248,18 +249,13 @@ class Video:
         return None
 
     def samples(self):
-        found = sorted(p.name for p in VIDEOS.glob("*.mp4")) if VIDEOS.is_dir() else []
-        if "bus_stop.mp4" not in found:
-            found.insert(0, "bus_stop.mp4")
-        return found
-
-    def _ensure_builtin_sample(self):
-        mp4 = self.work / "bus_stop.mp4"
-        if not mp4.is_file():
-            script = DEMO / "gstreamer" / "examples" / "_sample_video.sh"
-            subprocess.run([str(script), str(mp4)], check=True, env=self._env(),
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return mp4
+        if not VIDEOS.is_dir():
+            return []
+        found = sorted(p.name for p in VIDEOS.glob("*.mp4") if p.is_file())
+        return sorted(
+            found,
+            key=lambda n: (SAMPLE_VIDEO_ORDER.index(n) if n in SAMPLE_VIDEO_ORDER else len(SAMPLE_VIDEO_ORDER), n),
+        )
 
     def convert(self, source, name):
         target = self.work / f"{uuid.uuid4().hex}.h264"
@@ -275,10 +271,12 @@ class Video:
 
     def sample(self, name):
         if name not in self.samples():
-            raise ValueError(f"Unknown sample video {name}")
+            raise ValueError(
+                f"Sample video {name} not found in samples/videos/. Download with: "
+                'hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/videos/*"'
+            )
         if name not in self.cache:
-            src = (VIDEOS / name) if (VIDEOS / name).is_file() else self._ensure_builtin_sample()
-            self.cache[name] = self.convert(src, name)
+            self.cache[name] = self.convert(VIDEOS / name, name)
         return self.cache[name]
 
     def upload(self, storage):
@@ -338,14 +336,17 @@ class Video:
             score = float(spec.get("score_threshold", 0.5))
             max_det = int(spec.get("max_detections", 32))
             kpt_thr = float(spec.get("keypoint_threshold", 0.3))
+            analysis_fps = float(spec.get("analysis_fps", 120.0))
         except (TypeError, ValueError):
-            raise ValueError("Thresholds and max persons must be numbers") from None
+            raise ValueError("Thresholds, max persons and analysis FPS must be numbers") from None
         if not 0 < score <= 1:
             raise ValueError("The score threshold must be in (0, 1]")
         if not 1 <= max_det <= 300:
             raise ValueError("Max persons must be in 1..300")
         if not 0 <= kpt_thr <= 100:
             raise ValueError("The keypoint threshold must be in [0, 100]")
+        if not 0.1 <= analysis_fps <= 120.0:
+            raise ValueError("Analysis FPS must be in [0.1, 120]")
 
         pairs = sorted({c for c in chosen if c}, key=chosen.index)
         estimators = []
@@ -368,6 +369,7 @@ class Video:
             "max_detections": max_det,
             "keypoint_threshold": kpt_thr,
             "draw_boxes": bool(spec.get("draw_boxes", False)),
+            "analysis_fps": analysis_fps,
         }
         with self.lock:
             self._stop()
@@ -422,6 +424,9 @@ class Video:
 
     def select(self, index):
         return self._call("POST", f"/select?i={int(index)}")
+
+    def set_analysis_fps(self, fps):
+        return self._call("POST", f"/analysis-fps?fps={float(fps):g}")
 
     def _stop(self):
         proc, port = self.process, self.port
@@ -593,6 +598,20 @@ def make_app(estimator: Estimator, video: Video) -> Flask:
             return jsonify(error="No video session"), 409
         return jsonify(result), (409 if result.get("error") else 200)
 
+    @app.post("/api/video/analysis-fps")
+    def video_analysis_fps():
+        data = request.get_json(force=True, silent=True) or {}
+        try:
+            fps = float(data.get("analysis_fps"))
+        except (TypeError, ValueError):
+            return jsonify(error="Analysis FPS must be a number"), 400
+        if not 0.1 <= fps <= 120.0:
+            return jsonify(error="Analysis FPS must be in [0.1, 120]"), 400
+        result = video.set_analysis_fps(fps)
+        if result is None:
+            return jsonify(error="No video session"), 409
+        return jsonify(result), (409 if result.get("error") else 200)
+
     @app.get("/api/video/stats")
     def video_stats():
         data = video.stats()
@@ -605,8 +624,8 @@ def main():
     parser = argparse.ArgumentParser(description="RTMPose WholeBody Web Demo")
     parser.add_argument("--models", type=Path, default=Path("models"),
                         help="folder with the RTMPose WholeBody and RTMDet person model folders")
-    parser.add_argument("--model", help="pose model to start with (default: rtmpose_m_wb270e)")
-    parser.add_argument("--detector", help="companion person detector to start with (default: rtmdet_m_person)")
+    parser.add_argument("--model", help="pose model to start with (default: rtmpose_s_wb270e)")
+    parser.add_argument("--detector", help="companion person detector to start with (default: rtmdet_nano_person)")
     parser.add_argument("--precision", choices=PRECISIONS,
                         help="precision to start with (default: model's default_precision)")
     parser.add_argument("--host", default="0.0.0.0")
@@ -622,10 +641,10 @@ def main():
     if not detectors:
         parser.error(f"no RTMDet person detector for this device in {args.models}; download one first")
 
-    name = args.model or ("rtmpose_m_wb270e" if "rtmpose_m_wb270e" in models else next(iter(models)))
+    name = args.model or ("rtmpose_s_wb270e" if "rtmpose_s_wb270e" in models else next(iter(models)))
     if name not in models:
         parser.error(f"{name} is not installed; installed models: {', '.join(models)}")
-    det_name = args.detector or ("rtmdet_m_person" if "rtmdet_m_person" in detectors else next(iter(detectors)))
+    det_name = args.detector or ("rtmdet_nano_person" if "rtmdet_nano_person" in detectors else next(iter(detectors)))
     if det_name not in detectors:
         parser.error(f"{det_name} is not installed; installed detectors: {', '.join(detectors)}")
     precision = args.precision or models[name]["default"]
@@ -635,8 +654,8 @@ def main():
     estimator = Estimator(models, detectors, name, det_name, precision)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
-        vid_model = ("rtmpose_m_wb270e", "w8a16") if "w8a16" in models.get("rtmpose_m_wb270e", {}).get("precisions", ()) else (name, precision)
-        vid_det = "rtmdet_m_person" if "rtmdet_m_person" in detectors else det_name
+        vid_model = ("rtmpose_s_wb270e", "w8a16") if "w8a16" in models.get("rtmpose_s_wb270e", {}).get("precisions", ()) else (name, precision)
+        vid_det = "rtmdet_nano_person" if "rtmdet_nano_person" in detectors else det_name
         video = Video(models, detectors, vid_model, vid_det, args.system_python, args.rtsp_port)
         make_app(estimator, video).run(host=args.host, port=args.port, threaded=True, use_reloader=False)
     finally:

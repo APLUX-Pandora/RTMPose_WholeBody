@@ -1,9 +1,10 @@
 #!/usr/bin/python3
 """04 Read whole-body poses of pandorartmpose in your own Python code.
 
-Builds the pipeline of 01 without the encoder, and reads the person boxes and 133-keypoint
-whole-body poses attached to every frame (GstVideoRegionOfInterestMeta with ObjectDetection
-and PoseEstimation parameters) in a pad probe.
+Builds the pipeline of 01 without the encoder (hardware-decoded NV12 GBM feeding directly
+into pandorartmpose on its fused NV12 NEON fast path, without videoconvert to RGB), and reads
+the person boxes and 133-keypoint whole-body poses attached to every frame
+(GstVideoRegionOfInterestMeta with ObjectDetection and PoseEstimation parameters) in a pad probe.
   usage:  /usr/bin/python3 gstreamer/examples/04_read_results/read_results.py [INPUT.mp4=bus_stop.mp4]
   env:    MODEL, DETECTOR, PRECISION, SCORE_THRESHOLD, MAX_DETECTIONS (as in 01)
 """
@@ -76,8 +77,8 @@ def main():
     if len(sys.argv) < 2:
         subprocess.run([str(EXAMPLES / "_sample_video.sh"), source], check=True)
     demo_root = EXAMPLES.parents[1]
-    model = os.environ.get("MODEL", str(demo_root / "models" / "rtmpose_m_wb270e"))
-    detector = os.environ.get("DETECTOR", str(demo_root / "models" / "rtmdet_m_person"))
+    model = os.environ.get("MODEL", str(demo_root / "models" / "rtmpose_s_wb270e"))
+    detector = os.environ.get("DETECTOR", str(demo_root / "models" / "rtmdet_nano_person"))
     precision = os.environ.get("PRECISION") or "w8a16"
     score_thr = os.environ.get("SCORE_THRESHOLD") or "0.5"
     max_det = os.environ.get("MAX_DETECTIONS") or "32"

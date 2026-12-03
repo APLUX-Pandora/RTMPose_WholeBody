@@ -1,6 +1,7 @@
 #!/bin/bash
-# 02 Many streams with one model: decode N videos (1-32), run person detection + whole-body pose
-# across streams with one pandorartmpose element, combine into one grid, and serve as RTSP.
+# 02 Many streams with one model: hardware-decode N videos (1-32) to NV12 (GBM) directly into
+# one pandorartmpose element (fused NV12 NEON fast path, no videoconvert to RGB), combine into
+# one grid, and serve as RTSP.
 #   grid:  1920x1080; 1-4 streams 2x2, 5-9 3x3, 10-16 4x4, 17-25 5x5, 26-32 6x6
 #   usage:  gstreamer/examples/02_many_streams.sh [N=4]
 #           gstreamer/examples/02_many_streams.sh [INPUT.mp4] [N=4]

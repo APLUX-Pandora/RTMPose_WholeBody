@@ -13,11 +13,12 @@ video file ─► hardware decoder ─► pandorartmpose ─► pandoraoverlay �
                                    person + 133-kpt  draws skeletons
 ```
 
-On the board, from the Demo root, after [Install](../README.md#1-install) and [Get the model](../README.md#2-get-the-model):
+On the board, from the Demo root, after [Install](../README.md#1-install) and [Get the model](../README.md#2-get-the-model), download the sample videos and run the quick start:
 
 ```bash
+hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/videos/*"
 source gstreamer/setup_env.sh          # makes the elements loadable
-gstreamer/examples/01_quick_start.sh   # serves the result as an RTSP stream
+gstreamer/examples/01_quick_start.sh samples/videos/duo_workout.mp4
 ```
 
 It prints the stream's address:
@@ -41,19 +42,21 @@ This is the pipeline in `01_quick_start.sh`. `gst-rtsp-server` runs it when a pl
 ```text
 multifilesrc loop=true ! h264parse ! identity sync=true   # read looped H.264 in real time
   ! qtic2vdec ! video/x-raw(memory:GBM),format=NV12       # hardware decode to NV12
-  ! pandorartmpose model=models/rtmpose_m_wb270e detector=models/rtmdet_m_person precision=w8a16
+  ! pandorartmpose model=models/rtmpose_s_wb270e detector=models/rtmdet_nano_person precision=w8a16
                                                            # person detection + 133-kpt pose on NPU
   ! pandoraoverlay draw-boxes=false                        # draw skeletons in-place on NV12
   ! qtic2venc ! h264parse ! rtph264pay name=pay0           # hardware encode and send over RTSP
 ```
 
-To add whole-body pose estimation to a pipeline of your own, insert `pandorartmpose model=models/rtmpose_m_wb270e detector=models/rtmdet_m_person precision=w8a16` right after the decoder, and `pandoraoverlay draw-boxes=false` right after it (always before scaling, cropping or composition).
+To add whole-body pose estimation to a pipeline of your own, insert `pandorartmpose model=models/rtmpose_s_wb270e detector=models/rtmdet_nano_person precision=w8a16` right after the decoder, and `pandoraoverlay draw-boxes=false` right after it (always before scaling, cropping or composition).
+
+`pandorartmpose` natively supports `NV12` (`memory:GBM` or system memory), `RGB`, and `BGR`. Feed hardware-decoded `NV12` directly into `pandorartmpose` — it automatically detects the format and colorimetry (`BT.601` / `BT.709`) and uses the fused `pandora-vision` NV12 NEON preprocessing fast path with no extra parameters. Do **not** insert `videoconvert ! video/x-raw,format=RGB` before `pandorartmpose`, as that adds CPU color conversion and bypasses the fused NV12 fast path.
 
 ### Change the settings
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `model` / `detector` | required | Pose model folder (`models/rtmpose_m_wb270e`) and person detector folder (`models/rtmdet_m_person`); switch by passing another downloaded folder |
+| `model` / `detector` | required | Pose model folder (`models/rtmpose_s_wb270e`) and person detector folder (`models/rtmdet_nano_person`); switch by passing another downloaded folder |
 | `precision` | `w8a16` | Quantization precision loaded from both model folders |
 | `score-threshold` | `0.5` | Minimum person detection confidence in `(0, 1]` |
 | `max-detections` | `32` | Maximum persons per frame sent to RTMPose (`1..300`) |
@@ -74,6 +77,7 @@ Advanced uses. Run them on the board from the Demo root, after `source gstreamer
 | [02 Many streams](#02-many-streams) | Decode N videos, run one `pandorartmpose` across all or selected streams, draw skeletons with `pandoraoverlay` before composition, and serve one 1080p grid over RTSP |
 | [03 Pose on RTSP cameras](#03-pose-on-rtsp-cameras) | Pull 1–4 RTSP cameras, estimate poses, draw skeletons and push a 2×2 view to an RTSP server |
 | [04 Read the results](#04-read-the-results) | Read `ObjectDetection` and `PoseEstimation` buffer metadata in Python or C |
+| [05 Input formats](#05-input-formats) | Compare the hardware-decoded NV12 direct fast path (recommended) vs the system-memory RGB input path on the same video source |
 
 ### 02 Many streams
 
@@ -119,6 +123,31 @@ gstreamer/examples/04_read_results/read_results
 ```
 
 Both auto-generate `bus_stop.mp4` if omitted (or accept your own H.264 MP4 as the first argument) and attach a pad probe after `pandorartmpose` to read `GstVideoRegionOfInterestMeta` (`ObjectDetection` + `PoseEstimation`) from output buffers.
+
+### 05 Input formats
+
+Compare the recommended hardware-decoded `NV12` direct fast path against a system-memory `RGB` input path on the same video source:
+
+```bash
+gstreamer/examples/05_input_formats.sh                 # runs both nv12 and rgb (FORMAT=all)
+FORMAT=nv12 gstreamer/examples/05_input_formats.sh     # hardware-decoded NV12 direct (recommended)
+FORMAT=rgb  gstreamer/examples/05_input_formats.sh     # system-memory RGB input path
+```
+
+Example output on the 10 s 1080p30 `bus_stop.mp4` sample:
+
+```text
+=== [nv12] Hardware-decoded NV12 (GBM) direct -> pandorartmpose (fused NV12 NEON fast path, recommended) ===
+  result:     4 frames analyzed, 2 persons in the last one
+  wall time:  0.77 s (767.1 ms)
+  throughput: 391.1 FPS (300 frames)
+=== [rgb] System-memory RGB -> pandorartmpose (for OpenCV / appsrc / software RGB sources; do NOT convert hardware NV12 to RGB) ===
+  result:     60 frames analyzed, 2 persons in the last one
+  wall time:  6.73 s (6733.6 ms)
+  throughput: 44.6 FPS (300 frames)
+```
+
+Use the `NV12` direct path for all hardware-decoded video and camera pipelines — `pandorartmpose` detects `NV12` and its colorimetry (`BT.601` / `BT.709`) automatically and runs the fused `pandora-vision` NV12 NEON preprocessing fast path. Do **not** insert `videoconvert ! video/x-raw,format=RGB` after a hardware decoder. Use the `RGB` path only when your upstream already produces system-memory RGB frames (for example OpenCV, `appsrc`, or software RGB sources), where `pandorartmpose` accepts `RGB` natively without converting back to NV12.
 
 ## Requirements
 

@@ -30,8 +30,8 @@ The device must pass `sudo lms check`. The SDK does not install LMS or drivers a
 from pandora_rtmpose_wholebody import PoseEstimationModel
 
 with PoseEstimationModel.from_pretrained(
-    "models/rtmpose_m_wb270e",
-    "models/rtmdet_m_person",
+    "models/rtmpose_s_wb270e",
+    "models/rtmdet_nano_person",
     precision="w8a16",
     detector_precision="w8a16",
 ) as model:

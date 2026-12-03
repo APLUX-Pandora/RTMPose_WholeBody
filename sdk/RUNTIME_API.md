@@ -54,7 +54,7 @@ from pandora_rtmpose_wholebody import PoseEstimationModel, Runtime, CpuOptions, 
 with Runtime(cpu=CpuOptions(affinity="default"),
              qnn=QnnOptions(performance_mode="balanced", device_id=0)) as runtime:
     with PoseEstimationModel.from_pretrained(
-        "models/rtmpose_m_wb270e", "models/rtmdet_m_person", runtime=runtime
+        "models/rtmpose_s_wb270e", "models/rtmdet_nano_person", runtime=runtime
     ) as model:
         poses = model("examples/assets/street.jpg")
     print(runtime.status())

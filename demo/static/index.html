@@ -47,8 +47,8 @@
     <div id="progress" class="progress" hidden><span></span></div>
     <div class="metrics" aria-label="Pose estimation statistics">
       <div><span>PERSONS</span><strong id="m-persons">—</strong></div>
-      <div><span>ESTIMATION TIME</span><strong id="m-time">—</strong></div>
-      <div class="metric-note" id="m-note">RTMDet person detection + RTMPose 133-kpt pose.<br>Measured on the device.</div>
+      <div><span>INFERENCE TIME</span><strong id="m-time">—</strong></div>
+      <div class="metric-note" id="m-note">RTMDet person detection + RTMPose 133-kpt pose.<br>Pure on-device NPU inference time (excluding image I/O).</div>
     </div>
     <footer id="help">Picking a sample only fills the input; nothing runs until you click Estimate. Adjust Kpt ≥ or Boxes to redraw instantly. The Video streams tab runs up to 16 streams through GStreamer.</footer>
   </main>

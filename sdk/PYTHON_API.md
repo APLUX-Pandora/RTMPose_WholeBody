@@ -8,8 +8,8 @@
 from pandora_rtmpose_wholebody import PoseEstimationModel
 
 with PoseEstimationModel.from_pretrained(
-    "models/rtmpose_m_wb270e",
-    "models/rtmdet_m_person",
+    "models/rtmpose_s_wb270e",
+    "models/rtmdet_nano_person",
     precision="w8a16",
     detector_precision="w8a16",
 ) as model:
@@ -33,6 +33,7 @@ for pose in poses:
 | `PoseEstimationModel.num_keypoints` / `keypoint_names` | properties | `int` / `tuple[str, ...]` | Keypoint count (`133`) and names from `model.json` |
 | `PoseEstimationModel.detector_name` / `detector_precision` / `detector_input_size` | properties | `str` / `tuple[int, int]` | Loaded person detector name, precision and input size |
 | `PoseEstimationModel.max_batch` / `closed` | properties | `int` / `bool` | Maximum native NPU batch (`32`) and lifecycle state |
+| `NV12Image` | `(data, width, height, *, y_stride=None, uv_stride=None, color_space="bt601")` | `NV12Image` | Zero-copy descriptor for a contiguous NV12 (YUV 4:2:0 semi-planar) buffer |
 
 ## Parameters
 
@@ -42,7 +43,7 @@ for pose in poses:
 - `precision=None` / `detector_precision=None` use `default_precision` from each folder's `model.json` (`"w8a16"`). Unavailable precisions raise `OSError` listing available options.
 - Keypoint names come from `model.json` (`model.keypoint_names`, index == keypoint ID). List them with:
   ```bash
-  python -c "import json; print('\n'.join(f'{i}: {n}' for i, n in enumerate(json.load(open('models/rtmpose_m_wb270e/model.json'))['keypoint_names'])))"
+  python -c "import json; print('\n'.join(f'{i}: {n}' for i, n in enumerate(json.load(open('models/rtmpose_s_wb270e/model.json'))['keypoint_names'])))"
   ```
 
 
@@ -60,10 +61,34 @@ for pose in poses:
 
 | Parameter | Type | Default | Range / unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `image` / `images` | path, `PIL.Image`, `uint8` RGB `(H, W, 3)` ndarray (or list/tuple of 1..32 for `estimate_batch`) | required | 1..16384 px per side | Source image(s), decoded once |
+| `image` / `images` | path, `PIL.Image`, `uint8` RGB `(H, W, 3)` ndarray, or `NV12Image` (or list/tuple of 1..32, including mixed formats, for `estimate_batch`) | required | 1..16384 px per side (even for NV12) | Source image(s) |
 | `score_threshold` | `float \| None` | `None` (`0.5`) | `(0, 1]` | Person detection confidence threshold |
 | `iou_threshold` | `float \| None` | `None` (`0.5`) | `[0, 1]` | Person NMS IoU threshold |
 | `max_detections` | `int` | `32` | `1..300` | Maximum persons kept per image |
+
+### `NV12Image`
+
+| Parameter | Type | Default | Range / unit | Meaning |
+| --- | --- | --- | --- | --- |
+| `data` | `numpy.ndarray \| bytes \| memoryview` | required | C-contiguous `uint8`, `>= y_stride * height + uv_stride * (height // 2)` bytes | Complete NV12 buffer (Y plane immediately followed by interleaved UV plane) |
+| `width` | `int` | required | even `2..16384` px | Frame width (`bool` rejected) |
+| `height` | `int` | required | even `2..16384` px | Frame height (`bool` rejected) |
+| `y_stride` | `int \| None` | `None` (`width`) | `>= width` | Y plane row stride in bytes |
+| `uv_stride` | `int \| None` | `None` (`width`) | `>= width` | Interleaved UV plane row stride in bytes |
+| `color_space` | `str` | `"bt601"` | `"bt601"`, `"bt709"` | Limited-range YUV color matrix |
+
+`NV12Image` is immutable and exposes read-only properties `data`, `width`, `height`, `y_stride`, `uv_stride`, and `color_space`. Both `model(nv12)` and `model.estimate_batch(...)` (pure NV12 or mixed RGB/NV12 batches) pass the NV12 buffer pointer directly to the native C ABI (`PRTM_FORMAT_NV12`) and `pandora-vision` fused NV12 NEON preprocessing without any Python-side RGB conversion.
+
+### Input types and performance
+
+| Input type | Internal handling | Recommended use |
+| --- | --- | --- |
+| `str \| os.PathLike` (file path) | Opens and decodes via Pillow (`Image.open`), applies EXIF orientation (`ImageOps.exif_transpose`), converts to RGB, and copies into a contiguous `uint8` array | Convenient for single-image scripts; incurs file I/O and JPEG/PNG decode overhead per call |
+| `PIL.Image.Image` | Skips file decoding, converts to RGB, and copies pixels into a contiguous `uint8` `numpy.ndarray` | Useful when images are already loaded as Pillow objects |
+| `numpy.ndarray` (`(H, W, 3)`, `uint8`, RGB, C-contiguous) | Zero-copy: passes the buffer pointer directly to the native `pandora-vision` NEON preprocessing path (non-contiguous arrays are copied via `np.ascontiguousarray`) | **Recommended for high-FPS RGB frame loops** (in-memory RGB frames) to avoid repeated decoding and copies |
+| `NV12Image` | Zero-copy: passes the NV12 buffer pointer directly to the native `pandora-vision` fused NV12 NEON preprocessing path (no Python RGB conversion) | **Recommended when upstream directly outputs NV12 frames** (hardware video decoders, cameras, GStreamer buffers) |
+
+See [examples/python/input_modes.py](../examples/python/input_modes.py) for a side-by-side parity and latency comparison of all four input modes.
 
 ## Results and cleanup
 
@@ -86,7 +111,7 @@ for pose in poses:
 | Exception | When |
 | --- | --- |
 | `TypeError` | Direct `PoseEstimationModel()`, missing `detector`, wrong argument types, or `bool` passed as int/float |
-| `ValueError` | Invalid image size/format, out-of-range thresholds, empty `images` or `len(images) > 32` |
+| `ValueError` | Invalid image size/format, invalid `NV12Image` dimensions/strides/color space/buffer, out-of-range thresholds, empty `images` or `len(images) > 32` |
 | `OSError` | Missing model/detector directory or file, unsupported SoC or precision, invalid `model.json`, license or decryption error |
 | `RuntimeError` | Backend execution failure, calling a closed model, or calling across `fork()` |
 

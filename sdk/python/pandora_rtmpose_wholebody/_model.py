@@ -13,7 +13,7 @@ from typing import Any, Iterator, Sequence, overload
 
 import numpy as np
 
-from ._image import prepare_image
+from ._image import PreparedImage, prepare_image
 from ._runtime import Runtime, load_library as _load_runtime_library
 
 _PRTM_OK = 0
@@ -24,6 +24,9 @@ _PRTM_STATE_ERROR = -4
 _PRTM_INTERNAL_ERROR = -5
 
 _PRTM_FORMAT_RGB = 0
+_PRTM_FORMAT_NV12 = 2
+_PRTM_COLOR_BT601 = 0
+_PRTM_COLOR_BT709 = 1
 _PRTM_MAX_BATCH = 32
 
 
@@ -580,29 +583,43 @@ class PoseEstimationModel:
             pose_ms,
         )
 
+    @staticmethod
+    def _to_prtm_image(prep: PreparedImage) -> _PrtmImage:
+        data_ptr = prep.buf.ctypes.data_as(_C.POINTER(_C.c_uint8))
+        if prep.is_nv12:
+            color = _PRTM_COLOR_BT709 if prep.color_space == "bt709" else _PRTM_COLOR_BT601
+            return _PrtmImage(
+                format=_PRTM_FORMAT_NV12,
+                width=prep.width,
+                height=prep.height,
+                data=data_ptr,
+                stride=prep.stride,
+                uv=None,
+                uv_stride=prep.uv_stride,
+                color=color,
+            )
+        return _PrtmImage(
+            format=_PRTM_FORMAT_RGB,
+            width=prep.width,
+            height=prep.height,
+            data=data_ptr,
+            stride=prep.stride,
+        )
+
     def _run_detector_batch(
         self,
-        arrays: list[np.ndarray],
-        sizes: list[tuple[int, int]],
+        prepared: list[PreparedImage],
         score_thr: float,
         iou_thr: float,
         max_det: int,
     ) -> tuple[list[list[tuple[float, float, float, float]]], list[list[float]], float]:
-        count = len(arrays)
+        count = len(prepared)
         c_images = (_PrtmImage * count)()
         c_lists = (_PrtmDetList * count)()
         box_bufs = [(_PrtmDetBox * max_det)() for _ in range(count)]
 
         for i in range(count):
-            arr = arrays[i]
-            w, h = sizes[i]
-            c_images[i] = _PrtmImage(
-                format=_PRTM_FORMAT_RGB,
-                width=w,
-                height=h,
-                data=arr.ctypes.data_as(_C.POINTER(_C.c_uint8)),
-                stride=int(arr.strides[0]),
-            )
+            c_images[i] = self._to_prtm_image(prepared[i])
             c_lists[i] = _PrtmDetList(boxes=box_bufs[i], capacity=max_det, count=0)
 
         if os.getpid() != self._pid:
@@ -629,8 +646,7 @@ class PoseEstimationModel:
 
     def _run_flat_crops(
         self,
-        arrays: list[np.ndarray],
-        sizes: list[tuple[int, int]],
+        prepared: list[PreparedImage],
         boxes: list[tuple[float, float, float, float]],
     ) -> tuple[np.ndarray, np.ndarray, float]:
         total = len(boxes)
@@ -652,16 +668,8 @@ class PoseEstimationModel:
             chunk_scores = all_scores[start:end]
 
             for i in range(count):
-                arr = arrays[start + i]
-                w, h = sizes[start + i]
                 b = boxes[start + i]
-                c_images[i] = _PrtmImage(
-                    format=_PRTM_FORMAT_RGB,
-                    width=w,
-                    height=h,
-                    data=arr.ctypes.data_as(_C.POINTER(_C.c_uint8)),
-                    stride=int(arr.strides[0]),
-                )
+                c_images[i] = self._to_prtm_image(prepared[start + i])
                 c_boxes[i] = _PrtmBbox(b[0], b[1], b[2], b[3])
                 c_poses[i] = _PrtmPose(
                     keypoints=chunk_kpts[i].ctypes.data_as(_C.POINTER(_C.c_float)),
@@ -724,30 +732,24 @@ class PoseEstimationModel:
         )
         m_det = _validate_max_detections(max_detections)
 
-        img_arrays: list[np.ndarray] = []
-        img_sizes: list[tuple[int, int]] = []
-        for img in images:
-            arr, sz = prepare_image(img)
-            img_arrays.append(arr)
-            img_sizes.append(sz)
+        prepared_imgs: list[PreparedImage] = [prepare_image(img) for img in images]
+        img_sizes: list[tuple[int, int]] = [(p.width, p.height) for p in prepared_imgs]
 
         per_image_boxes, per_image_scores, det_ms = self._run_detector_batch(
-            img_arrays, img_sizes, s_thr, i_thr, m_det
+            prepared_imgs, s_thr, i_thr, m_det
         )
 
-        flat_arrays: list[np.ndarray] = []
-        flat_sizes: list[tuple[int, int]] = []
+        flat_prepared: list[PreparedImage] = []
         flat_boxes: list[tuple[float, float, float, float]] = []
-        for arr, sz, blist in zip(img_arrays, img_sizes, per_image_boxes):
+        for prep, blist in zip(prepared_imgs, per_image_boxes):
             for b in blist:
-                flat_arrays.append(arr)
-                flat_sizes.append(sz)
+                flat_prepared.append(prep)
                 flat_boxes.append(b)
 
         if not flat_boxes:
             return [self._empty_poses(sz, det_ms, 0.0) for sz in img_sizes]
 
-        all_kpts, all_scores, pose_ms = self._run_flat_crops(flat_arrays, flat_sizes, flat_boxes)
+        all_kpts, all_scores, pose_ms = self._run_flat_crops(flat_prepared, flat_boxes)
 
         results: list[Poses] = []
         offset = 0

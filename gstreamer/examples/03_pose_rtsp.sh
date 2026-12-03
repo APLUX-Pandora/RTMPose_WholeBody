@@ -1,5 +1,6 @@
 #!/bin/bash
 # 03 Estimate whole-body poses on 1-4 RTSP cameras and push one 2x2 view to an RTSP server.
+# Hardware-decoded NV12 (GBM) feeds directly into pandorartmpose (fused NV12 NEON fast path; do not insert videoconvert to RGB).
 #   usage:  gstreamer/examples/03_pose_rtsp.sh [OUTPUT_URL=rtsp://127.0.0.1:8555/live] [CAMERA_URL ...=rtsp://127.0.0.1:8554/live]
 #           To try it on one board, first start in two other terminals:
 #             gstreamer/basics/05_rtsp_serve.sh bus_stop.mp4

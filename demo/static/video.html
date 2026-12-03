@@ -37,6 +37,7 @@
         <label class="slider">Detector <select id="v-detector"></select></label>
         <label class="slider">Score ≥ <input id="score" type="range" min="0.05" max="0.95" step="0.05" value="0.50"><span id="score-value">0.50</span></label>
         <label class="slider">Max <select id="max-det"><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option><option value="16">16</option><option value="32" selected>32</option></select></label>
+        <label class="slider">Analysis FPS <select id="analysis-fps"><option value="120" selected>Full</option><option value="15">15</option><option value="10">10</option><option value="5">5</option><option value="1">1</option></select></label>
         <button id="start" class="button primary" disabled>Start <span aria-hidden="true">▶</span></button><button id="stop" class="button secondary" hidden>Stop</button>
       </div>
     </div>
@@ -45,8 +46,8 @@
       <div id="loading" class="loading" role="status" aria-live="polite" hidden><span class="loading-ring" aria-hidden="true"></span><strong id="loading-title">Initializing</strong><span id="loading-note">Loading models onto the NPU…</span></div>
       <section class="pane" aria-label="Streams">
         <div class="pane-header"><div><label>Streams</label><strong id="grid-title">Click a stream to show it on Zoom</strong></div><span class="output-tag">MODEL · FPS · ANALYSES</span></div>
-        <div class="grid-wrap"><div id="grid-placeholder" class="placeholder"><span class="placeholder-icon" aria-hidden="true">▦</span><p>The streams appear here while a session runs.</p><span>Each tile shows the stream's pose model, frame rate, analyses per second and persons detected.</span></div><div id="grid" class="stream-grid"></div></div>
-        <div class="pane-footer"><span id="video-summary">—</span><span class="legend">Frames decoded per second · analyses per second · persons now</span></div>
+        <div class="grid-wrap"><div id="grid-placeholder" class="placeholder"><span class="placeholder-icon" aria-hidden="true">▦</span><p>The streams appear here while a session runs.</p><span>Each tile shows the stream's pose model, source frame rate and model analysis rate.</span></div><div id="grid" class="stream-grid"></div></div>
+        <div class="pane-footer"><span id="video-summary">—</span><span class="legend">Source FPS · model analyses/s</span></div>
       </section>
       <section class="pane result-pane" aria-label="Device load">
         <div class="pane-header"><div><label>Device</label><strong>CPU and memory</strong></div><span class="output-tag">LAST 60 S</span></div>
@@ -65,7 +66,7 @@
       <div class="pane-header"><div><label>Inputs</label><strong id="inputs-title">Up to 16 streams</strong></div>
         <div class="header-actions"><label class="all-models">All streams <select id="all-models"></select></label><button id="fill4" class="text-button">Fill 4</button><button id="fill" class="text-button">Fill 16</button><button id="clear" class="text-button">Clear all</button></div></div>
       <div id="slots" class="slots"></div>
-      <div class="pane-footer"><span>Default sample: bus_stop.mp4 (2-person non-crowd scene). Upload an H.264 mp4 (up to 1920×1080, 64 MB), or enter an rtsp:// or rtmp:// address.</span><span id="inputs-count"></span></div>
+      <div class="pane-footer"><span>Sample videos (samples/videos/): download with <code>hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/videos/*"</code> (default: 8× solo_dance.mp4 + 8× duo_workout.mp4). Upload an H.264 mp4 (up to 1920×1080, 64 MB), or enter an rtsp:// or rtmp:// address.</span><span id="inputs-count"></span></div>
     </section>
     <details class="pipeline"><summary>Pipeline running on the device</summary><pre id="pipeline">Start a session to see it.</pre></details>
     <footer>The overview grid follows the number of inputs. The board decodes at most 16 streams at a time. Uploaded videos stay on the device until the Demo stops.</footer>

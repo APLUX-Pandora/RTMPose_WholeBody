@@ -12,8 +12,8 @@ from pandora_rtmpose_wholebody import PoseEstimationModel
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="End-to-end whole-body pose estimation on one image.")
-    parser.add_argument("--model", default="models/rtmpose_m_wb270e", help="Pose size folder")
-    parser.add_argument("--detector", default="models/rtmdet_m_person", help="Companion person detector folder")
+    parser.add_argument("--model", default="models/rtmpose_s_wb270e", help="Pose size folder")
+    parser.add_argument("--detector", default="models/rtmdet_nano_person", help="Companion person detector folder")
     parser.add_argument("--precision", default="w8a16", help="Pose precision (default: w8a16)")
     parser.add_argument("--detector-precision", default=None, help="Companion detector precision (default: same as --precision)")
     parser.add_argument("--score-threshold", type=float, default=0.5, help="Person detection threshold in (0, 1]")

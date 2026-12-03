@@ -26,10 +26,10 @@ From the Demo root, in the activated environment, download a pose model and a pe
 hf download APLUX-Pandora/RTMPose_WholeBody --local-dir models --include "<pose>/model.json" --include "<pose>/<device>/<precision>/*" --include "<detector>/model.json" --include "<detector>/<device>/<precision>/*"
 ```
 
-For example, `rtmpose_m_wb270e` and `rtmdet_m_person` in `w8a16` on QCS8550:
+For example, `rtmpose_s_wb270e` and `rtmdet_nano_person` in `w8a16` on QCS8550:
 
 ```bash
-hf download APLUX-Pandora/RTMPose_WholeBody --local-dir models --include "rtmpose_m_wb270e/model.json" --include "rtmpose_m_wb270e/qcs8550/w8a16/*" --include "rtmdet_m_person/model.json" --include "rtmdet_m_person/qcs8550/w8a16/*"
+hf download APLUX-Pandora/RTMPose_WholeBody --local-dir models --include "rtmpose_s_wb270e/model.json" --include "rtmpose_s_wb270e/qcs8550/w8a16/*" --include "rtmdet_nano_person/model.json" --include "rtmdet_nano_person/qcs8550/w8a16/*"
 ```
 
 Run `hf auth login` first if the repository is private.
@@ -40,16 +40,16 @@ After the download, `models/` looks like this:
 
 ```text
 models/
-├── rtmpose_m_wb270e/
+├── rtmpose_s_wb270e/
 │   ├── model.json
 │   └── qcs8550/
 │       └── w8a16/
-│           └── rtmpose_m_wb270e.bin.aidem
-└── rtmdet_m_person/
+│           └── rtmpose_s_wb270e.bin.aidem
+└── rtmdet_nano_person/
     ├── model.json
     └── qcs8550/
         └── w8a16/
-            └── rtmdet_m_person.bin.aidem
+            └── rtmdet_nano_person.bin.aidem
 ```
 
 It reads both `model.json` files, detects the device, picks the precisions (`default_precision` unless you ask for another), checks that the files are present, and reports what is missing. `hf download` verifies each large file's checksum.

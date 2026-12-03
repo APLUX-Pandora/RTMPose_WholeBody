@@ -114,9 +114,13 @@ function refresh() {
   const n = filled().length;
   $('start').disabled = running || !info?.available || n === 0;
   $('start').hidden = running; $('stop').hidden = !running;
-  $('fill').disabled = $('clear').disabled = running;
+  const hasSamples = (info?.samples || []).length > 0;
+  $('clear').disabled = running;
+  $('fill').disabled = running || !hasSamples;
   showAllModels();
-  $('v-detector').disabled = $('score').disabled = $('max-det').disabled = running; $('fill4').disabled = running;
+  $('v-detector').disabled = $('score').disabled = $('max-det').disabled = running;
+  $('fill4').disabled = running || !hasSamples;
+  $('analysis-fps').disabled = !info?.available;
   $('inputs-count').textContent = `${n} of ${MAX} inputs`;
   if (!running) $('inputs-title').textContent = n ? `${n} stream${n > 1 ? 's' : ''}` : 'Up to 16 streams';
 }
@@ -124,7 +128,11 @@ function refresh() {
 function fillSamples(count = MAX) {
   const names = info?.samples || [];
   if (!names.length) return;
-  slots = Array.from({length: MAX}, (_, i) => i < count ? {type: 'sample', value: names[i % names.length], label: '', model: slots[i]?.model ?? defaultModel()} : emptySlot());
+  slots = Array.from({length: MAX}, (_, i) => {
+    if (i >= count) return emptySlot();
+    const pick = names[Math.floor((i * names.length) / count)];
+    return {type: 'sample', value: pick, label: '', model: slots[i]?.model ?? defaultModel()};
+  });
   renderSlots();
 }
 
@@ -135,7 +143,7 @@ async function start() {
   showLoading(inputs);
   try {
     const response = await fetch('/api/video/start', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({inputs, detector: $('v-detector').value, max_detections: Number($('max-det').value), keypoint_threshold: 0.3, score_threshold: Number($('score').value)})});
+      body: JSON.stringify({inputs, detector: $('v-detector').value, max_detections: Number($('max-det').value), keypoint_threshold: 0.3, score_threshold: Number($('score').value), analysis_fps: Number($('analysis-fps').value)})});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `Start failed (${response.status})`);
     begin();
@@ -171,6 +179,21 @@ async function select(i) {
   setStatus(response.ok ? `Zoom shows stream ${i + 1}.` : data.error, !response.ok);
 }
 
+async function setAnalysisFps() {
+  if (!running) return;
+  const fps = Number($('analysis-fps').value);
+  const label = $('analysis-fps').selectedOptions[0]?.textContent || `${fps}`;
+  try {
+    const response = await fetch('/api/video/analysis-fps', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({analysis_fps: fps}),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+    setStatus(`Analysis FPS set to ${label}.`);
+  } catch (error) { setStatus(error.message, true); }
+}
+
 // ---- display ------------------------------------------------------------------------------------
 function drawGrid(rates, analyses) {
   const g = stats.grid, box = $('grid');
@@ -192,8 +215,8 @@ function drawGrid(rates, analyses) {
     tile.children[1].textContent = s.name.split('/').pop();
     const d = s.estimator === null ? null : stats.estimators[s.estimator];
     tile.children[2].textContent = d ? modelText(d.name, d.precision) : 'No pose';
-    const analysed = d ? ` · ${analyses ? analyses[i].toFixed(1) : '—'}/s · ${s.persons}` : '';
-    tile.children[3].textContent = still[i] >= 3 ? 'no signal' : `${rates ? rates[i].toFixed(0) : '—'} fps${analysed}`;
+    const analysed = d ? ` · ${analyses ? analyses[i].toFixed(1) : '—'}/s` : '';
+    tile.children[3].textContent = still[i] >= 3 ? 'no signal' : `${rates ? rates[i].toFixed(1) : '—'} fps${analysed}`;
   });
 }
 
@@ -267,7 +290,7 @@ async function poll() {
     $('clients').textContent = `${stats.outputs.overview.clients + stats.outputs.zoom.clients} player(s) connected`;
     $('pipeline').textContent = stats.pipeline.replace(/ (?=(multifilesrc|rtspsrc|rtmp2src|input-selector|qtivcomposer|pandorartmpose|pose\d+\.src_))/g, '\n');
     drawGrid(rates, analyses); drawLoad();
-    if (stats.state === 'playing' && !$('status').textContent.startsWith('Zoom') && !$('status').classList.contains('error')) setStatus('Running. Open the addresses above in VLC; click a stream to show it on Zoom.');
+    if (stats.state === 'playing' && !$('status').textContent.startsWith('Zoom') && !$('status').textContent.startsWith('Analysis FPS') && !$('status').classList.contains('error')) setStatus('Running. Open the addresses above in VLC; click a stream to show it on Zoom.');
   } catch { setStatus('Cannot reach the Demo.', true); }
   if (running) timer = setTimeout(poll, 1000);
 }
@@ -283,6 +306,7 @@ async function init() {
     renderSlots();
   };
   $('start').onclick = start; $('stop').onclick = stop;
+  $('analysis-fps').onchange = setAnalysisFps;
   for (const button of document.querySelectorAll('.copy')) {
     button.onclick = async () => {
       const target = $(button.dataset.target), text = target.textContent;
@@ -302,8 +326,16 @@ async function init() {
       $('connection').textContent = 'Unavailable'; setStatus(info.reason, true);
     } else {
       $('indicator').classList.add('ready'); $('connection').textContent = 'Ready';
-      if (info.samples.length) { fillSamples(); setStatus('16 sample streams are ready. Click Start, then open the RTSP addresses in VLC.'); }
-      else setStatus('No sample videos found: see the Web Demo guide to download them, or upload videos below.');
+      if (info.samples.length) {
+        fillSamples();
+        setStatus(`16 sample streams are ready (${info.samples.join(' + ')}). Click Start, then open the RTSP addresses in VLC.`);
+      } else {
+        setStatus('No sample videos found in samples/videos/. Run: hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/videos/*" (or upload MP4 videos below).', true);
+      }
+    }
+    if (info.session?.analysis_fps != null) {
+      const val = String(Math.round(info.session.analysis_fps));
+      if ([...$('analysis-fps').options].some(o => o.value === val)) $('analysis-fps').value = val;
     }
     if (info.running) begin();
   } catch { $('connection').textContent = 'Offline'; setStatus('Cannot reach the Demo.', true); }

@@ -241,7 +241,7 @@ async function estimate() {
     $('result-placeholder').hidden = true;
     const persons = data.results.reduce((n, r) => n + r.persons.length, 0);
     $('m-persons').textContent = persons;
-    $('m-time').textContent = `${data.elapsed_ms.toFixed(1)} ms`;
+    $('m-time').textContent = `${data.npu_ms.toFixed(1)} ms`;
     $('summary').textContent = `${persons} person${persons === 1 ? '' : 's'} · NPU ${data.npu_ms.toFixed(1)} ms (det ${data.detection_ms.toFixed(1)} + pose ${data.pose_ms.toFixed(1)})`;
     showModel(data.current);
     setStatus('Done.');

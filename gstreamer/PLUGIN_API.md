@@ -23,16 +23,18 @@ gst-inspect-1.0 pandoraoverlay
 
 Requesting `sink_N` automatically creates `src_N` (`N` need not be contiguous). One `pandorartmpose` instance serves 1 to 32 streams using a single shared NPU model pair; requesting a 33rd pad is refused. Buffers pass through without modifying pixels.
 
+`pandorartmpose` natively accepts `NV12` (`memory:GBM` from hardware decoders or system memory), `RGB`, and `BGR`. When `NV12` frames arrive, the plugin automatically detects the format and colorimetry (`BT.601` / `BT.709` from negotiated caps) and runs the fused `pandora-vision` NV12 NEON preprocessing fast path with zero extra properties. **Do not** insert `videoconvert ! video/x-raw,format=RGB` before `pandorartmpose`: doing so adds unnecessary CPU color conversion and bypasses the fused NV12 fast path. See [examples/05_input_formats.sh](examples/05_input_formats.sh) for a side-by-side comparison of the `NV12` fast path and the `RGB` input path.
+
 ```text
-pandorartmpose name=pose model=models/rtmpose_m_wb270e detector=models/rtmdet_m_person precision=w8a16
+pandorartmpose name=pose model=models/rtmpose_s_wb270e detector=models/rtmdet_nano_person precision=w8a16
   stream0 ! pose.sink_0   pose.src_0 ! pandoraoverlay draw-boxes=false ! sink0
   stream1 ! pose.sink_1   pose.src_1 ! pandoraoverlay draw-boxes=false ! sink1
 ```
 
 ## Choose the model and precision
 
-- `model` points to a downloaded RTMPose WholeBody folder (for example `models/rtmpose_m_wb270e`).
-- `detector` points to a downloaded companion RTMDet person detector folder (for example `models/rtmdet_m_person`).
+- `model` points to a downloaded RTMPose WholeBody folder (for example `models/rtmpose_s_wb270e`).
+- `detector` points to a downloaded companion RTMDet person detector folder (for example `models/rtmdet_nano_person`).
 - `precision` selects the quantization precision (`w8a16`, or empty to use each folder's `default_precision`). Each folder's `model.json` resolves the `.bin.aidem` file for the current device SoC (`qcs8550`, `qcs9075`, `qcs8625` / `qcs8275`, `qcs6490`).
 - Missing model folders, missing `.bin.aidem` files, older `model.json` formats, or unsupported SoC/precision combinations fail during `NULL -> READY` with a descriptive bus error.
 - To switch models or precision, change `model`, `detector`, or `precision` while the element is in `NULL` state.
@@ -65,7 +67,7 @@ Connect only the streams you want to analyze to `pandorartmpose`; unanalyzed str
 Pipeline description:
 
 ```bash
-gst-launch-1.0 ... ! pandorartmpose model=models/rtmpose_m_wb270e detector=models/rtmdet_m_person precision=w8a16 score-threshold=0.5 max-detections=32 ! pandoraoverlay draw-boxes=false ! ...
+gst-launch-1.0 ... ! pandorartmpose model=models/rtmpose_s_wb270e detector=models/rtmdet_nano_person precision=w8a16 score-threshold=0.5 max-detections=32 ! pandoraoverlay draw-boxes=false ! ...
 ```
 
 C (`g_object_set`):
@@ -91,7 +93,7 @@ Keypoint indices and names come from the pose folder's `model.json` (`keypoint_n
 List the keypoints of a downloaded pose model:
 
 ```bash
-python3 -c "import json; print('\n'.join(f'{i}: {n}' for i, n in enumerate(json.load(open('models/rtmpose_m_wb270e/model.json'))['keypoint_names'])))"
+python3 -c "import json; print('\n'.join(f'{i}: {n}' for i, n in enumerate(json.load(open('models/rtmpose_s_wb270e/model.json'))['keypoint_names'])))"
 ```
 
 Keypoint scores are raw SimCC peak values rather than probabilities and may be `<= 0` or `> 1` (observed roughly `-0.009` to `1.31`). `pandorartmpose` never truncates or masks keypoints; downstream consumers and `pandoraoverlay` filter with `keypoint-threshold`.
@@ -124,7 +126,7 @@ Per-person boxes, keypoints, and scores are attached on the output buffers via t
 
 ## How it works
 
-- Incoming frames are never held back: sampled frames (according to `analysis-fps`) are copied into an asynchronous batch arena and pushed downstream immediately.
+- Incoming frames are never held back: sampled frames (according to `analysis-fps`) are copied into an asynchronous batch arena (preserving native `NV12`/`RGB`/`BGR` format and colorimetry for the `pandora-vision` NEON fast path) and pushed downstream immediately.
 - A background inference thread runs batched RTMDet person detection followed by batched RTMPose WholeBody estimation on the Qualcomm NPU.
 - Each stream attaches its latest available pose results to subsequent buffers until the next batch completes.
 
