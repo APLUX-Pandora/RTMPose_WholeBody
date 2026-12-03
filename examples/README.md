@@ -6,6 +6,7 @@
 | --- | --- |
 | [python/estimate.py](python/estimate.py) | Detect all persons in one image, estimate 133 whole-body keypoints each, and save a skeleton image |
 | [python/estimate_batch.py](python/estimate_batch.py) | Run batched person detection + cross-image batched 133-kp pose across 3 images and confirm bit-exact parity with per-image calls |
+| [python/estimate_with_boxes.py](python/estimate_with_boxes.py) | Load RTMPose only (`detector=None`) and run 133-kp estimation directly on caller-supplied `[x1, y1, x2, y2]` person boxes |
 | [python/input_modes.py](python/input_modes.py) | Compare path, `PIL.Image`, zero-copy RGB `numpy.ndarray`, and zero-copy `NV12Image` inputs for output parity and end-to-end vs NPU latency |
 | [c/estimate_pose.c](c/estimate_pose.c) | Native C99 example loading both `prtm_detector_t` and `prtm_model_t` |
 

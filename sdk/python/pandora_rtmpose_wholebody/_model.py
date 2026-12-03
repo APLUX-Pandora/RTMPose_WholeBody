@@ -207,6 +207,58 @@ def _validate_max_detections(value: Any) -> int:
     return iv
 
 
+def _normalize_boxes(raw_boxes: Any) -> list[tuple[float, float, float, float]]:
+    """Validate and convert an image's boxes to a list of (x1, y1, x2, y2) float tuples."""
+    if isinstance(raw_boxes, np.ndarray):
+        if raw_boxes.dtype == np.bool_:
+            raise TypeError("boxes must contain real numbers, not booleans")
+        if raw_boxes.size == 0:
+            if raw_boxes.ndim == 1 or (raw_boxes.ndim == 2 and raw_boxes.shape[1] == 4):
+                return []
+            raise ValueError(f"Empty boxes array must have shape (0, 4) or (0,); got {raw_boxes.shape}")
+        if raw_boxes.ndim != 2 or raw_boxes.shape[1] != 4:
+            raise ValueError(f"boxes array must have shape (N, 4) with [x1, y1, x2, y2]; got {raw_boxes.shape}")
+        if not np.issubdtype(raw_boxes.dtype, np.number):
+            raise TypeError("boxes must contain real numbers")
+        arr = np.asarray(raw_boxes, dtype=np.float64)
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("boxes coordinates must be finite")
+        result: list[tuple[float, float, float, float]] = []
+        for idx, row in enumerate(arr):
+            x1, y1, x2, y2 = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+            if x2 <= x1 or y2 <= y1:
+                raise ValueError(f"boxes[{idx}] must satisfy x2 > x1 and y2 > y1; got {(x1, y1, x2, y2)}")
+            result.append((x1, y1, x2, y2))
+        return result
+
+    if isinstance(raw_boxes, (str, bytes, bytearray)) or not isinstance(raw_boxes, Sequence):
+        raise TypeError("boxes must be a sequence of [x1, y1, x2, y2] or an (N, 4) numpy.ndarray")
+
+    result = []
+    for idx, item in enumerate(raw_boxes):
+        if isinstance(item, np.ndarray):
+            if item.dtype == np.bool_ or item.ndim != 1 or item.shape[0] != 4:
+                raise ValueError(f"boxes[{idx}] must have 4 numeric coordinates [x1, y1, x2, y2]")
+            vals = item.tolist()
+        elif isinstance(item, Sequence) and not isinstance(item, (str, bytes, bytearray)) and len(item) == 4:
+            vals = list(item)
+        else:
+            raise ValueError(f"boxes[{idx}] must be a 4-element [x1, y1, x2, y2] sequence")
+        coords: list[float] = []
+        for v in vals:
+            if isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating)):
+                raise TypeError(f"boxes[{idx}] coordinates must be real numbers")
+            fv = float(v)
+            if not math.isfinite(fv):
+                raise ValueError(f"boxes[{idx}] coordinates must be finite")
+            coords.append(fv)
+        x1, y1, x2, y2 = coords
+        if x2 <= x1 or y2 <= y1:
+            raise ValueError(f"boxes[{idx}] must satisfy x2 > x1 and y2 > y1; got {(x1, y1, x2, y2)}")
+        result.append((x1, y1, x2, y2))
+    return result
+
+
 class Pose:
     """Immutable 2D whole-body pose estimation for a single detected person."""
 
@@ -408,7 +460,7 @@ class Poses:
 
 
 class PoseEstimationModel:
-    """End-to-end RTMPose WholeBody (133-keypoint) model with built-in RTMDet person detector."""
+    """RTMPose WholeBody (133-keypoint) model with optional built-in RTMDet person detector."""
 
     _TOKEN = object()
 
@@ -431,9 +483,9 @@ class PoseEstimationModel:
         self._input_size = (0, 0)
         self._num_keypoints = 0
         self._keypoint_names: tuple[str, ...] = ()
-        self._det_name = ""
-        self._det_precision = ""
-        self._det_input_size = (0, 0)
+        self._det_name: str | None = None
+        self._det_precision: str | None = None
+        self._det_input_size: tuple[int, int] | None = None
         self._default_score_threshold = 0.5
         self._default_iou_threshold = 0.5
 
@@ -441,17 +493,21 @@ class PoseEstimationModel:
     def from_pretrained(
         cls,
         model_dir: str | os.PathLike[str],
-        detector: str | os.PathLike[str],
+        detector: str | os.PathLike[str] | None = None,
         *,
         precision: str | None = None,
         detector_precision: str | None = None,
         runtime: Runtime | None = None,
     ) -> "PoseEstimationModel":
-        """Load an RTMPose WholeBody size folder and its built-in RTMDet person detector."""
+        """Load an RTMPose WholeBody folder and an optional built-in RTMDet person detector.
+
+        When ``detector`` is omitted (``None``), only the pose model is loaded and callers
+        supply person bounding boxes via ``boxes=...`` in ``__call__`` or ``estimate_batch``.
+        """
         if not isinstance(model_dir, (str, os.PathLike)):
             raise TypeError("model_dir must be a str or os.PathLike")
-        if not isinstance(detector, (str, os.PathLike)):
-            raise TypeError("detector must be a str or os.PathLike pointing to an rtmdet_person folder")
+        if detector is not None and not isinstance(detector, (str, os.PathLike)):
+            raise TypeError("detector must be a str, os.PathLike, or None")
         if precision is not None and not isinstance(precision, str):
             raise TypeError("precision must be a str or None")
         if detector_precision is not None and not isinstance(detector_precision, str):
@@ -461,7 +517,7 @@ class PoseEstimationModel:
 
         lib = _native()
         model_path = os.fsencode(os.fspath(model_dir))
-        det_path = os.fsencode(os.fspath(detector))
+        det_path = None if detector is None else os.fsencode(os.fspath(detector))
         prec_bytes = None if precision is None else precision.encode("utf-8")
         det_prec_bytes = None if detector_precision is None else detector_precision.encode("utf-8")
 
@@ -471,6 +527,7 @@ class PoseEstimationModel:
 
         pose_handle = _C.c_void_p()
         det_handle = _C.c_void_p()
+        dinfo: _PrtmDetectorInfo | None = None
         try:
             with effective_runtime.borrow_handle() as runtime_handle:
                 rc = lib.prtm_open(model_path, prec_bytes, runtime_handle, _C.byref(pose_handle))
@@ -485,13 +542,14 @@ class PoseEstimationModel:
                 raw_name = lib.prtm_keypoint_name(pose_handle, idx)
                 kp_names.append(raw_name.decode("utf-8", "replace") if raw_name else f"kp_{idx}")
 
-            with effective_runtime.borrow_handle() as runtime_handle:
-                rc = lib.prtm_detector_open(det_path, det_prec_bytes, runtime_handle, _C.byref(det_handle))
-            _raise_for_rc(lib, rc)
+            if det_path is not None:
+                with effective_runtime.borrow_handle() as runtime_handle:
+                    rc = lib.prtm_detector_open(det_path, det_prec_bytes, runtime_handle, _C.byref(det_handle))
+                _raise_for_rc(lib, rc)
 
-            dinfo = _PrtmDetectorInfo()
-            rc = lib.prtm_detector_info(det_handle, _C.byref(dinfo))
-            _raise_for_rc(lib, rc)
+                dinfo = _PrtmDetectorInfo()
+                rc = lib.prtm_detector_info(det_handle, _C.byref(dinfo))
+                _raise_for_rc(lib, rc)
         except Exception:
             if det_handle.value:
                 lib.prtm_detector_close(det_handle)
@@ -513,11 +571,12 @@ class PoseEstimationModel:
         inst._input_size = (int(info.input_width), int(info.input_height))
         inst._num_keypoints = int(info.num_keypoints)
         inst._keypoint_names = tuple(kp_names)
-        inst._det_name = dinfo.name.decode("utf-8", "replace") if dinfo.name else ""
-        inst._det_precision = dinfo.precision.decode("utf-8", "replace") if dinfo.precision else ""
-        inst._det_input_size = (int(dinfo.input_width), int(dinfo.input_height))
-        inst._default_score_threshold = float(dinfo.default_score_threshold)
-        inst._default_iou_threshold = float(dinfo.default_iou_threshold)
+        if dinfo is not None:
+            inst._det_name = dinfo.name.decode("utf-8", "replace") if dinfo.name else ""
+            inst._det_precision = dinfo.precision.decode("utf-8", "replace") if dinfo.precision else ""
+            inst._det_input_size = (int(dinfo.input_width), int(dinfo.input_height))
+            inst._default_score_threshold = float(dinfo.default_score_threshold)
+            inst._default_iou_threshold = float(dinfo.default_iou_threshold)
         return inst
 
     @property
@@ -547,15 +606,15 @@ class PoseEstimationModel:
         return self._keypoint_names
 
     @property
-    def detector_name(self) -> str:
+    def detector_name(self) -> str | None:
         return self._det_name
 
     @property
-    def detector_precision(self) -> str:
+    def detector_precision(self) -> str | None:
         return self._det_precision
 
     @property
-    def detector_input_size(self) -> tuple[int, int]:
+    def detector_input_size(self) -> tuple[int, int] | None:
         return self._det_input_size
 
     @property
@@ -566,11 +625,16 @@ class PoseEstimationModel:
     def closed(self) -> bool:
         return not bool(self._handle.value)
 
-    def _check_alive_locked(self) -> None:
+    def _check_alive_locked(self, *, require_detector: bool = False) -> None:
         if os.getpid() != self._pid:
             raise RuntimeError("PoseEstimationModel was created in another process; reload after fork")
-        if not self._handle.value or not self._det_handle.value:
+        if not self._handle.value:
             raise RuntimeError("PoseEstimationModel is closed")
+        if require_detector and not self._det_handle.value:
+            raise ValueError(
+                "PoseEstimationModel was loaded without a person detector; "
+                "pass boxes=... or load with detector=..."
+            )
 
     def _empty_poses(self, image_size: tuple[int, int], detection_ms: float, pose_ms: float) -> Poses:
         return Poses(
@@ -625,7 +689,7 @@ class PoseEstimationModel:
         if os.getpid() != self._pid:
             raise RuntimeError("PoseEstimationModel was created in another process; reload after fork")
         with self._lock:
-            self._check_alive_locked()
+            self._check_alive_locked(require_detector=True)
             assert self._lib is not None
             rc = self._lib.prtm_detector_detect_batch(
                 self._det_handle, c_images, count, score_thr, iou_thr, max_det, c_lists
@@ -693,13 +757,20 @@ class PoseEstimationModel:
         self,
         image: Any,
         *,
+        boxes: Any = None,
         score_threshold: float | None = None,
         iou_threshold: float | None = None,
         max_detections: int = 32,
     ) -> Poses:
-        """Detect all persons in one image and estimate 133 whole-body keypoints for each."""
+        """Estimate 133 whole-body keypoints for persons in one image.
+
+        When ``boxes`` is provided (sequence of ``[x1, y1, x2, y2]`` or an ``(N, 4)`` array in
+        source-image pixels), the built-in person detector is skipped and RTMPose runs directly
+        on the supplied boxes (``detection_ms == 0.0``, ``det_score == 1.0``).
+        """
         return self.estimate_batch(
             [image],
+            boxes=None if boxes is None else [boxes],
             score_threshold=score_threshold,
             iou_threshold=iou_threshold,
             max_detections=max_detections,
@@ -709,35 +780,49 @@ class PoseEstimationModel:
         self,
         images: Sequence[Any],
         *,
+        boxes: Sequence[Any] | None = None,
         score_threshold: float | None = None,
         iou_threshold: float | None = None,
         max_detections: int = 32,
     ) -> list[Poses]:
-        """Detect persons across 1..32 images in one native NPU batch, then batch 133-kp pose estimation."""
+        """Run 133-kp pose estimation across 1..32 images (with built-in detector or caller-supplied boxes)."""
         if not isinstance(images, (list, tuple)):
             raise TypeError("images must be a list or tuple of images")
         num_images = len(images)
         if num_images == 0 or num_images > _PRTM_MAX_BATCH:
             raise ValueError(f"images length must be in 1..{_PRTM_MAX_BATCH}; got {num_images}")
 
-        s_thr = (
-            self._default_score_threshold
-            if score_threshold is None
-            else _validate_threshold("score_threshold", score_threshold, True, False)
-        )
-        i_thr = (
-            self._default_iou_threshold
-            if iou_threshold is None
-            else _validate_threshold("iou_threshold", iou_threshold, False, False)
-        )
-        m_det = _validate_max_detections(max_detections)
+        if boxes is not None:
+            if not isinstance(boxes, (list, tuple)):
+                raise TypeError("boxes for estimate_batch must be a list or tuple of per-image box sequences")
+            if len(boxes) != num_images:
+                raise ValueError(f"boxes length ({len(boxes)}) must match images length ({num_images})")
+            per_image_boxes = [_normalize_boxes(b) for b in boxes]
+            per_image_scores = [[1.0] * len(blist) for blist in per_image_boxes]
+            prepared_imgs: list[PreparedImage] = [prepare_image(img) for img in images]
+            img_sizes: list[tuple[int, int]] = [(p.width, p.height) for p in prepared_imgs]
+            with self._lock:
+                self._check_alive_locked(require_detector=False)
+            det_ms = 0.0
+        else:
+            s_thr = (
+                self._default_score_threshold
+                if score_threshold is None
+                else _validate_threshold("score_threshold", score_threshold, True, False)
+            )
+            i_thr = (
+                self._default_iou_threshold
+                if iou_threshold is None
+                else _validate_threshold("iou_threshold", iou_threshold, False, False)
+            )
+            m_det = _validate_max_detections(max_detections)
 
-        prepared_imgs: list[PreparedImage] = [prepare_image(img) for img in images]
-        img_sizes: list[tuple[int, int]] = [(p.width, p.height) for p in prepared_imgs]
+            prepared_imgs = [prepare_image(img) for img in images]
+            img_sizes = [(p.width, p.height) for p in prepared_imgs]
 
-        per_image_boxes, per_image_scores, det_ms = self._run_detector_batch(
-            prepared_imgs, s_thr, i_thr, m_det
-        )
+            per_image_boxes, per_image_scores, det_ms = self._run_detector_batch(
+                prepared_imgs, s_thr, i_thr, m_det
+            )
 
         flat_prepared: list[PreparedImage] = []
         flat_boxes: list[tuple[float, float, float, float]] = []

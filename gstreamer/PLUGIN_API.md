@@ -48,7 +48,7 @@ Connect only the streams you want to analyze to `pandorartmpose`; unanalyzed str
 | Property | Type | Default | Range | Applies | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `model` | `string` | `NULL` (required) | directory path | at start | Path to the RTMPose WholeBody model folder |
-| `detector` | `string` | `NULL` (required) | directory path | at start | Path to the companion RTMDet person detector folder |
+| `detector` | `string` | `NULL` (optional) | directory path or empty | at start | Path to the companion RTMDet person detector folder (`rtmdet_nano_person` or `rtmdet_m_person`). Omit or leave empty to load RTMPose only and consume upstream `GstVideoRegionOfInterestMeta` person boxes (e.g. from `pandorayolov5 class-id=0`). |
 | `precision` | `string` | `"w8a16"` | `"w8a8"`, `"w8a16"`, `"fp16"`, or `""` | at start | Precision loaded from both folders (empty = `default_precision`) |
 | `performance-mode` | `string` | `"burst"` | `"burst"`, `"sustained-high"`, `"high"`, `"balanced"`, `"power-saver"` | at start | QNN HTP power profile |
 | `score-threshold` | `float` | `0.5` | `(0, 1]` (`1e-6` to `1.0` inclusive) | live | Minimum person detection confidence; `0.0` is rejected by GObject param spec, `1.0` is accepted |

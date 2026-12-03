@@ -56,11 +56,25 @@ To add whole-body pose estimation to a pipeline of your own, insert `pandorartmp
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `model` / `detector` | required | Pose model folder (`models/rtmpose_s_wb270e`) and person detector folder (`models/rtmdet_nano_person`); switch by passing another downloaded folder |
-| `precision` | `w8a16` | Quantization precision loaded from both model folders |
-| `score-threshold` | `0.5` | Minimum person detection confidence in `(0, 1]` |
+| `model` | required | Pose model folder (`models/rtmpose_s_wb270e`, `rtmpose_m_wb270e`, `rtmpose_l_wb270e`) |
+| `detector` | optional (`NULL`) | Built-in person detector folder (`models/rtmdet_nano_person` or `models/rtmdet_m_person`); omit to consume upstream `GstVideoRegionOfInterestMeta` person boxes (e.g. from `pandorayolov5`) |
+| `precision` | `w8a16` | Quantization precision loaded from the model folder(s) |
+| `score-threshold` | `0.5` | Minimum person detection confidence in `(0, 1]` (built-in detector mode) |
 | `max-detections` | `32` | Maximum persons per frame sent to RTMPose (`1..300`) |
 | `analysis-fps` | `10.0` | Target NPU analysis rate per stream |
+
+#### Switching built-in detectors vs using an external detector (e.g. YOLOv5s)
+
+```bash
+# Built-in RTMDet-nano (fastest)
+DETECTOR=models/rtmdet_nano_person gstreamer/examples/01_quick_start.sh
+
+# Built-in RTMDet-m (higher person recall)
+DETECTOR=models/rtmdet_m_person gstreamer/examples/01_quick_start.sh
+
+# External detector (YOLOv5s person detection -> pose-only pandorartmpose)
+YOLOV5_REPO=/path/to/YOLOv5 gstreamer/examples/06_with_yolov5.sh
+```
 
 The examples accept `MODEL`, `DETECTOR`, `PRECISION`, `SCORE_THRESHOLD`, `MAX_DETECTIONS`, `ANALYSIS_FPS`, and `DRAW_BOXES` (default `false`) as environment variables. Thresholds, `max-detections` and `analysis-fps` can also change while the pipeline runs. See [PLUGIN_API.md](PLUGIN_API.md) for every property, [Keypoints](PLUGIN_API.md#keypoints), `pandoraoverlay` properties and buffer metadata.
 
@@ -78,6 +92,7 @@ Advanced uses. Run them on the board from the Demo root, after `source gstreamer
 | [03 Pose on RTSP cameras](#03-pose-on-rtsp-cameras) | Pull 1–4 RTSP cameras, estimate poses, draw skeletons and push a 2×2 view to an RTSP server |
 | [04 Read the results](#04-read-the-results) | Read `ObjectDetection` and `PoseEstimation` buffer metadata in Python or C |
 | [05 Input formats](#05-input-formats) | Compare the hardware-decoded NV12 direct fast path (recommended) vs the system-memory RGB input path on the same video source |
+| [06 External detector (YOLOv5s)](#06-external-detector-yolov5s) | Chain `pandorayolov5 class-id=0` (or custom upstream ROI boxes) into pose-only `pandorartmpose` (no `detector=` property) |
 
 ### 02 Many streams
 
@@ -148,6 +163,22 @@ Example output on the 10 s 1080p30 `bus_stop.mp4` sample:
 ```
 
 Use the `NV12` direct path for all hardware-decoded video and camera pipelines — `pandorartmpose` detects `NV12` and its colorimetry (`BT.601` / `BT.709`) automatically and runs the fused `pandora-vision` NV12 NEON preprocessing fast path. Do **not** insert `videoconvert ! video/x-raw,format=RGB` after a hardware decoder. Use the `RGB` path only when your upstream already produces system-memory RGB frames (for example OpenCV, `appsrc`, or software RGB sources), where `pandorartmpose` accepts `RGB` natively without converting back to NV12.
+
+### 06 External detector (YOLOv5s)
+
+Omit the `detector=` property on `pandorartmpose` to run **pose-only** mode: `pandorartmpose` loads only RTMPose WholeBody and consumes person boxes attached upstream via standard `GstVideoRegionOfInterestMeta` (`ObjectDetection` with `label="person"` or `class-id=0`, or raw person ROIs).
+
+Because Qualcomm QNN enforces one HTP runtime per process, run an external QNN detector (such as `pandora_yolov5`) in a separate process and pass its `[x1, y1, x2, y2]` person boxes to a GStreamer pad probe (or use an in-process non-QNN detector/tracker):
+
+```bash
+# Run with live YOLOv5s person detection (Process 1) -> pose-only pandorartmpose (Process 2)
+YOLOV5_REPO=/path/to/YOLOv5 gstreamer/examples/06_with_yolov5.sh
+
+# Or run standalone with built-in sample person boxes (no YOLOv5 repo required)
+gstreamer/examples/06_with_yolov5.sh
+```
+
+The C pad-probe source lives in `gstreamer/examples/06_upstream_roi/inject_boxes.c` (built automatically by `06_upstream_roi/build.sh`).
 
 ## Requirements
 
