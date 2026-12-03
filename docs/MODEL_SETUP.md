@@ -62,4 +62,4 @@ It reads both `model.json` files, detects the device, picks the precisions (`def
 | `model.json is in an older format ...` | Re-download the latest `model.json` alongside the model files. |
 | `QCS6490 does not support fp16` | Use `w8a16` on QCS6490. |
 | License or authorization error | Run `sudo lms check` and activate the device license before loading the model. |
-| Port already in use when starting Web Demo | Pass another port, for example `bash demo/run.sh --port 51121`. |
+| Port already in use when starting Web Demo | Pass another port, for example `bash demo/python/run.sh --port 51122` or `bash demo/gstreamer/run.sh --port 51123`. |

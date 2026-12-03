@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Web Demo for RTMPose WholeBody (133-keypoint whole-body pose estimation on Qualcomm NPU).
+"""Standalone multi-stream GStreamer Web Demo for RTMPose WholeBody.
 
-Serves two tabs matching the Pandora Vision Demo layout:
-  /        Single image whole-body pose estimation via pandora_rtmpose_wholebody
-  /video   Multi-stream GStreamer pipeline (pandorartmpose + pandoraoverlay) served over RTSP
+Runs a single GStreamer pipeline (pandorartmpose + pandoraoverlay) for up to 16 streams
+and serves /overview and /zoom over RTSP.
 """
 from __future__ import annotations
 
@@ -23,19 +22,13 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from io import BytesIO
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
-from pandora_rtmpose_wholebody import PoseEstimationModel
-from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parent
-DEMO = ROOT.parent
-ASSETS = DEMO / "examples" / "assets"
+DEMO = ROOT.parent.parent
 VIDEOS = DEMO / "samples" / "videos"
-MAX_PIXELS = 16_000_000
-FORMATS = ("JPEG", "PNG", "WEBP")
 MAX_STREAMS = 16
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -60,15 +53,6 @@ DETECTOR_ORDER = [
 ]
 PRECISIONS = ("w8a16", "w8a8", "fp16")
 SAMPLE_VIDEO_ORDER = ("solo_dance.mp4", "duo_workout.mp4")
-
-
-def _samples():
-    names = sorted(p.name for p in ASSETS.glob("*.jpg"))
-    # Put bus_stop.jpg (2-person non-crowd scene) first.
-    if "bus_stop.jpg" in names:
-        names.remove("bus_stop.jpg")
-        names.insert(0, "bus_stop.jpg")
-    return names
 
 
 def discover_models(root: Path):
@@ -126,90 +110,8 @@ def discover_models(root: Path):
     return pose_sorted, det_sorted
 
 
-class Estimator:
-    """Loaded single-image pose model + companion person detector."""
-
-    def __init__(self, models, detectors, name, detector_name, precision):
-        self.models = models
-        self.detectors = detectors
-        self.busy = threading.Lock()
-        self.model = None
-        self.name = None
-        self.detector_name = None
-        self.load(name, detector_name, precision)
-
-    def load(self, name, detector_name, precision):
-        mentry = self.models.get(name)
-        dentry = self.detectors.get(detector_name)
-        if mentry is None or precision not in mentry["precisions"]:
-            raise ValueError("Choose an installed pose model and precision")
-        if dentry is None:
-            raise ValueError("Choose an installed companion person detector")
-        det_prec = precision if precision in dentry["precisions"] else dentry["default"]
-        new = PoseEstimationModel.from_pretrained(
-            mentry["path"],
-            dentry["path"],
-            precision=precision,
-            detector_precision=det_prec,
-        )
-        old, self.model, self.name, self.detector_name = self.model, new, name, detector_name
-        if old is not None:
-            old.close()
-
-    def describe(self):
-        return {
-            "name": self.name,
-            "detector": self.detector_name,
-            "precision": self.model.precision,
-            "input_size": list(self.model.input_size),
-            "detector_input_size": list(self.model.detector_input_size),
-            "num_keypoints": self.model.num_keypoints,
-        }
-
-
-def _open(storage=None, sample=None):
-    if sample is not None:
-        if sample not in _samples():
-            raise ValueError("Unknown sample image")
-        source = ASSETS / sample
-    else:
-        source = BytesIO(storage.read())
-    with Image.open(source, formats=FORMATS) as image:
-        if image.width * image.height > MAX_PIXELS:
-            raise ValueError("Choose an image under 16 megapixels")
-        if getattr(image, "n_frames", 1) != 1:
-            raise ValueError("Choose a single still image")
-        return ImageOps.exif_transpose(image).convert("RGB")
-
-
-def _payload(poses):
-    persons = []
-    for p in poses:
-        persons.append({
-            "score": round(float(p.det_score), 4),
-            "box": [round(float(v), 1) for v in p.box],
-            "keypoints": [[round(float(x), 1), round(float(y), 1)] for x, y in p.keypoints],
-            "scores": [round(float(s), 3) for s in p.scores],
-        })
-    return {
-        "width": poses.image_size[0],
-        "height": poses.image_size[1],
-        "persons": persons,
-    }
-
-
-def _options(form):
-    try:
-        score = float(form.get("score_threshold", 0.5))
-        iou = float(form.get("iou_threshold", 0.5))
-        max_det = int(form.get("max_detections", 32))
-    except ValueError as exc:
-        raise ValueError("Thresholds and max persons must be numbers") from exc
-    return {"score_threshold": score, "iou_threshold": iou, "max_detections": max_det}
-
-
 class Video:
-    """Runs demo/video_worker.py (system Python, GStreamer) for one multi-stream session at a time."""
+    """Runs demo/gstreamer/video_worker.py (system Python, GStreamer) for one multi-stream session at a time."""
 
     def __init__(self, models, detectors, default, default_detector, python, rtsp_port):
         self.models = models
@@ -218,7 +120,7 @@ class Video:
         self.default_detector = default_detector
         self.python = python
         self.rtsp_port = rtsp_port
-        self.work = Path(tempfile.mkdtemp(prefix="rtmpose-demo-"))
+        self.work = Path(tempfile.mkdtemp(prefix="rtmpose-gst-demo-"))
         self.uploads = {}
         self.cache = {}
         self.process, self.port = None, None
@@ -227,12 +129,15 @@ class Video:
         atexit.register(self.close)
 
     def _env(self):
-        import pandora_runtime
         env = dict(os.environ)
         plugins = str(DEMO / "gstreamer" / "plugins")
-        runtime = str(Path(pandora_runtime.__file__).resolve().parent)
         env["GST_PLUGIN_PATH"] = plugins + (":" + env["GST_PLUGIN_PATH"] if env.get("GST_PLUGIN_PATH") else "")
-        env["LD_LIBRARY_PATH"] = runtime + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+        try:
+            import pandora_runtime
+            runtime = str(Path(pandora_runtime.__file__).resolve().parent)
+            env["LD_LIBRARY_PATH"] = runtime + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+        except ImportError:
+            pass
         return env
 
     def _check(self):
@@ -449,92 +354,13 @@ class Video:
         shutil.rmtree(self.work, ignore_errors=True)
 
 
-def make_app(estimator: Estimator, video: Video) -> Flask:
+def make_app(video: Video) -> Flask:
     app = Flask(__name__, static_folder=str(ROOT / "static"))
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
-    busy = estimator.busy
 
     @app.get("/")
     def index():
         return send_from_directory(ROOT / "static", "index.html")
-
-    @app.get("/video")
-    def video_page():
-        return send_from_directory(ROOT / "static", "video.html")
-
-    @app.get("/samples/<path:name>")
-    def sample(name):
-        if name not in _samples():
-            return jsonify(error="Unknown sample image"), 404
-        return send_from_directory(ASSETS, name)
-
-    @app.get("/api/info")
-    def info():
-        models = [{"name": name, "precisions": m["precisions"], "default": m["default"]}
-                  for name, m in estimator.models.items()]
-        detectors = [{"name": name, "precisions": d["precisions"], "default": d["default"]}
-                     for name, d in estimator.detectors.items()]
-        return jsonify(samples=_samples(), models=models, detectors=detectors, current=estimator.describe())
-
-    @app.post("/api/model")
-    def switch():
-        data = request.get_json(force=True, silent=True)
-        data = data if isinstance(data, dict) else {}
-        if not busy.acquire(blocking=False):
-            return jsonify(error="The estimator is busy; try again in a moment."), 409
-        try:
-            start = time.perf_counter()
-            name = str(data.get("name", estimator.name))
-            det = str(data.get("detector", estimator.detector_name))
-            prec = str(data.get("precision", estimator.model.precision))
-            estimator.load(name, det, prec)
-            elapsed = (time.perf_counter() - start) * 1000
-            return jsonify(current=estimator.describe(), elapsed_ms=round(elapsed, 1))
-        except ValueError as exc:
-            return jsonify(error=str(exc), current=estimator.describe()), 400
-        except (OSError, RuntimeError) as exc:
-            app.logger.exception("Loading the model failed")
-            return jsonify(error=f"Could not load this model: {exc}", current=estimator.describe()), 503
-        finally:
-            busy.release()
-
-    @app.post("/api/estimate")
-    def estimate():
-        try:
-            form = request.form
-            files = request.files.getlist("image")
-            sample = form.get("sample")
-            if sample:
-                image = _open(sample=sample)
-            elif len(files) == 1 and files[0].filename:
-                image = _open(files[0])
-            else:
-                return jsonify(error="Pick a sample or upload one JPEG, PNG or WebP photo"), 400
-            opts = _options(form)
-        except (ValueError, OSError) as exc:
-            return jsonify(error=str(exc)), 400
-
-        if not busy.acquire(blocking=False):
-            return jsonify(error="Another estimation is running; try again in a moment."), 409
-        try:
-            t0 = time.perf_counter()
-            poses = estimator.model(image, **opts)
-            elapsed = (time.perf_counter() - t0) * 1000
-            return jsonify(
-                results=[_payload(poses)],
-                elapsed_ms=round(elapsed, 1),
-                npu_ms=round(float(poses.inference_ms), 2),
-                detection_ms=round(float(poses.detection_ms), 2),
-                pose_ms=round(float(poses.pose_ms), 2),
-                current=estimator.describe(),
-            )
-        except ValueError as exc:
-            return jsonify(error=str(exc)), 400
-        except (OSError, RuntimeError) as exc:
-            app.logger.exception("Pose estimation failed")
-            return jsonify(error=f"Pose estimation failed: {exc}"), 503
-        finally:
-            busy.release()
 
     @app.get("/api/video/info")
     def video_info():
@@ -542,6 +368,7 @@ def make_app(estimator: Estimator, video: Video) -> Flask:
                   for name, m in video.models.items()]
         detectors = [{"name": name, "precisions": d["precisions"], "default": d["default"]}
                      for name, d in video.detectors.items()]
+        session = video.stats()
         return jsonify(
             available=video.reason is None,
             reason=video.reason,
@@ -552,7 +379,8 @@ def make_app(estimator: Estimator, video: Video) -> Flask:
             default_detector=video.default_detector,
             max_streams=MAX_STREAMS,
             rtsp_port=video.rtsp_port,
-            session=video.stats(),
+            running=session is not None,
+            session=session,
         )
 
     @app.post("/api/video/upload")
@@ -621,18 +449,18 @@ def make_app(estimator: Estimator, video: Video) -> Flask:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="RTMPose WholeBody Web Demo")
+    parser = argparse.ArgumentParser(description="RTMPose WholeBody Multi-Stream GStreamer Web Demo")
     parser.add_argument("--models", type=Path, default=Path("models"),
                         help="folder with the RTMPose WholeBody and RTMDet person model folders")
-    parser.add_argument("--model", help="pose model to start with (default: rtmpose_s_wb270e)")
-    parser.add_argument("--detector", help="companion person detector to start with (default: rtmdet_nano_person)")
+    parser.add_argument("--model", help="default pose model for streams (default: rtmpose_s_wb270e)")
+    parser.add_argument("--detector", help="companion person detector (default: rtmdet_nano_person)")
     parser.add_argument("--precision", choices=PRECISIONS,
-                        help="precision to start with (default: model's default_precision)")
+                        help="default precision for streams (default: w8a16)")
     parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--port", type=int, default=51120)
+    parser.add_argument("--port", type=int, default=51121)
     parser.add_argument("--system-python", default="/usr/bin/python3",
-                        help="Python with the GStreamer bindings, for the video page")
-    parser.add_argument("--rtsp-port", type=int, default=8554, help="RTSP port of the video page's output streams")
+                        help="Python with the GStreamer bindings (python3-gi)")
+    parser.add_argument("--rtsp-port", type=int, default=8554, help="RTSP port of the output streams")
     args = parser.parse_args()
 
     models, detectors = discover_models(args.models)
@@ -651,15 +479,17 @@ def main():
     if precision not in models[name]["precisions"]:
         parser.error(f"{name} has no {precision} files here; available: {', '.join(models[name]['precisions'])}")
 
-    estimator = Estimator(models, detectors, name, det_name, precision)
+    vid_model = (
+        ("rtmpose_s_wb270e", "w8a16")
+        if not args.model and not args.precision and "w8a16" in models.get("rtmpose_s_wb270e", {}).get("precisions", ())
+        else (name, precision)
+    )
+    video = Video(models, detectors, vid_model, det_name, args.system_python, args.rtsp_port)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
-        vid_model = ("rtmpose_s_wb270e", "w8a16") if "w8a16" in models.get("rtmpose_s_wb270e", {}).get("precisions", ()) else (name, precision)
-        vid_det = "rtmdet_nano_person" if "rtmdet_nano_person" in detectors else det_name
-        video = Video(models, detectors, vid_model, vid_det, args.system_python, args.rtsp_port)
-        make_app(estimator, video).run(host=args.host, port=args.port, threaded=True, use_reloader=False)
+        make_app(video).run(host=args.host, port=args.port, threaded=True, use_reloader=False)
     finally:
-        estimator.model.close()
+        video.close()
 
 
 if __name__ == "__main__":

@@ -56,7 +56,7 @@ For a private model, run `hf auth login` first.
 hf download APLUX-Pandora/RTMPose_WholeBody --local-dir models --include "rtmpose_s_wb270e/model.json" --include "rtmpose_s_wb270e/qcs8550/w8a16/*" --include "rtmdet_nano_person/model.json" --include "rtmdet_nano_person/qcs8550/w8a16/*"
 ```
 
-Download the sample videos for the Web Demo Video streams tab and GStreamer examples (`samples/videos/solo_dance.mp4` and `samples/videos/duo_workout.mp4`):
+Download the sample videos for the GStreamer Web Demo and GStreamer examples (`samples/videos/solo_dance.mp4` and `samples/videos/duo_workout.mp4`):
 
 ```bash
 hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/videos/*"
@@ -65,10 +65,11 @@ hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/vid
 ## 3. Run the Web Demo
 
 ```bash
-bash demo/run.sh --port 51120
+bash demo/python/run.sh --port 51120      # single-image Python SDK Web Demo
+bash demo/gstreamer/run.sh --port 51121   # multi-stream GStreamer RTSP Web Demo
 ```
 
-Open `http://<device-ip>:51120/` and pick a sample or upload an image to estimate 133-keypoint whole-body poses (or switch to the Video streams tab). Stop it with `Ctrl+C`. See the [Web Demo guide](demo/README.md).
+Open `http://<device-ip>:51120/` to pick a sample or upload an image for 133-keypoint whole-body pose estimation, or open `http://<device-ip>:51121/` to run up to 16 hardware-decoded video streams over RTSP. Stop either server with `Ctrl+C`. See the [Web Demo guide](demo/README.md).
 
 ## 4. Python Usage
 
@@ -120,7 +121,7 @@ Open the printed `rtsp://` address in VLC or ffplay on your computer. More in th
 - [Examples](examples/README.md): runnable Python and C examples
 - [GStreamer guide](gstreamer/README.md): hardware video pipelines, basics and multi-stream examples
 - [GStreamer plugin API](gstreamer/PLUGIN_API.md): `pandorartmpose` and `pandoraoverlay` pads, properties and metadata
-- [Web Demo guide](demo/README.md): single-image and multi-stream RTSP Web UI
+- [Web Demo guide](demo/README.md): standalone Python single-image and GStreamer multi-stream Web UIs
 
 ## License
 

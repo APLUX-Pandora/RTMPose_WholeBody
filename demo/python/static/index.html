@@ -15,7 +15,6 @@
   </header>
   <main>
     <div class="session-bar">
-      <nav class="tabs" aria-label="Mode"><a id="single-tab" href="/">Single image</a><a id="video-tab" href="/video">Video streams</a></nav>
       <div class="model-bar" aria-label="Models">
         <label>Pose <select id="model" disabled></select></label>
         <label>Detector <select id="detector" disabled></select></label>
@@ -50,7 +49,7 @@
       <div><span>INFERENCE TIME</span><strong id="m-time">—</strong></div>
       <div class="metric-note" id="m-note">RTMDet person detection + RTMPose 133-kpt pose.<br>Pure on-device NPU inference time (excluding image I/O).</div>
     </div>
-    <footer id="help">Picking a sample only fills the input; nothing runs until you click Estimate. Adjust Kpt ≥ or Boxes to redraw instantly. The Video streams tab runs up to 16 streams through GStreamer.</footer>
+    <footer id="help">Picking a sample only fills the input; nothing runs until you click Estimate. Adjust Kpt ≥ or Boxes to redraw instantly.</footer>
   </main>
 </div>
 </body>

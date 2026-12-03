@@ -2,7 +2,7 @@
 """Video worker of the RTMPose WholeBody Web Demo: one GStreamer pipeline with pandorartmpose for up to 16 streams,
 served as two RTSP streams (/overview grid and /zoom selected stream).
 
-Control and statistics are served on 127.0.0.1 only, for demo/server.py to relay:
+Control and statistics are served on 127.0.0.1 only, for demo/gstreamer/server.py to relay:
   GET  /stats                  JSON: state, per-stream frames/analyses/persons, output frames/bytes, CPU, memory, pipeline
   POST /select?i=N             show stream N on /zoom
   POST /analysis-fps?fps=N     update pandorartmpose analysis-fps live on all active estimators
@@ -35,7 +35,7 @@ gi.require_version("GstRtspServer", "1.0")
 gi.require_version("GstVideo", "1.0")
 from gi.repository import GLib, Gst, GstAllocators, GstApp, GstPbutils, GstRtspServer, GstVideo  # noqa: E402,F401
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 MAX_STREAMS = 16
 OVERVIEW = (1920, 1080)
 QUEUE = "queue max-size-buffers=2 max-size-bytes=0 max-size-time=0"
@@ -132,18 +132,15 @@ def _blit_hud_nv12(buf, badge):
             except OSError:
                 pass
     elif buf.is_writable():
-        ok, mapinfo = buf.map(Gst.MapFlags.READ | Gst.MapFlags.WRITE)
-        if ok:
-            try:
-                mv = memoryview(mapinfo.data)
-                for dy, row in enumerate(y_rows):
-                    pos = o0 + (y0 + dy) * s0 + x0
-                    mv[pos:pos + bw] = row
-                for dy in range(bh // 2):
-                    pos = o1 + ((y0 // 2) + dy) * s1 + x0
-                    mv[pos:pos + bw] = uv_row
-            finally:
-                buf.unmap(mapinfo)
+        try:
+            for dy, row in enumerate(y_rows):
+                pos = o0 + (y0 + dy) * s0 + x0
+                buf.fill(pos, row)
+            for dy in range(bh // 2):
+                pos = o1 + ((y0 // 2) + dy) * s1 + x0
+                buf.fill(pos, uv_row)
+        except (TypeError, ValueError):
+            pass
 
 
 def board_profile():
@@ -440,7 +437,7 @@ class Worker:
         elif t == Gst.MessageType.EOS:
             GLib.idle_add(self._stop)
         elif t == Gst.MessageType.STATE_CHANGED and message.src is self.pipeline:
-            if message.parse_state_changed()[1] == Gst.State.PLAYING:
+            if message.parse_state_changed()[1] == Gst.State.PLAYING and self.state == "starting":
                 self.state = "playing"
 
     def describe_error(self, message):

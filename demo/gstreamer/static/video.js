@@ -296,7 +296,6 @@ async function poll() {
 }
 
 async function init() {
-  $('video-tab').setAttribute('aria-current', 'page');
   $('score').oninput = () => { $('score-value').textContent = Number($('score').value).toFixed(2); };
   $('fill4').onclick = () => fillSamples(4);
   $('fill').onclick = () => fillSamples(MAX);

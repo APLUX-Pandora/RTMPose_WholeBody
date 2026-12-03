@@ -250,7 +250,6 @@ async function estimate() {
 }
 
 async function init() {
-  $('single-tab').setAttribute('aria-current', 'page');
   $('score').oninput = () => { $('score-value').textContent = Number($('score').value).toFixed(2); };
   $('kpt').oninput = () => { $('kpt-value').textContent = Number($('kpt').value).toFixed(2); redrawLast(); };
   $('draw-boxes').onchange = redrawLast;
