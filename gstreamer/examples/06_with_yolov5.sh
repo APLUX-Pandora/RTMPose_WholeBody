@@ -14,7 +14,7 @@
 #
 #   usage:
 #     gstreamer/examples/06_with_yolov5.sh                         # uses default sample boxes if YOLOV5_REPO is unset
-#     YOLOV5_REPO=/path/to/YOLOv5 gstreamer/examples/06_with_yolov5.sh [INPUT.mp4=bus_stop.mp4]
+#     YOLOV5_REPO=/path/to/YOLOv5 gstreamer/examples/06_with_yolov5.sh [INPUT.mp4=samples/videos/solo_dance.mp4]
 #   env:
 #     YOLOV5_REPO       optional path to an APLUX-Pandora/YOLOv5 checkout (with .venv & models/yolov5s)
 #     YOLOV5_MODEL      override YOLOv5 model folder (default: $YOLOV5_REPO/models/yolov5s)
@@ -25,7 +25,7 @@ set -eu
 
 . "$(dirname "$0")/_common.sh"
 
-IN=${1:-bus_stop.mp4}
+IN=${1:-samples/videos/solo_dance.mp4}
 [ -n "${1:-}" ] || "$HERE/_sample_video.sh" "$IN"
 
 ROI_DIR="$HERE/06_upstream_roi"

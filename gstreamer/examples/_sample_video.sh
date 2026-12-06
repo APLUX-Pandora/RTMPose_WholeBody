@@ -1,13 +1,18 @@
 #!/bin/bash
-# Makes the examples' default non-crowd input: examples/assets/bus_stop.jpg (CC0-1.0, 2 people)
-# as 10 s of 1080p30 H.264. Does nothing if the file already exists.
-#   usage: gstreamer/examples/_sample_video.sh [OUTPUT.mp4=bus_stop.mp4]
+# Ensures the default sample video exists (samples/videos/solo_dance.mp4 from Hugging Face).
+#   usage: gstreamer/examples/_sample_video.sh [TARGET.mp4=samples/videos/solo_dance.mp4]
 set -eu
-HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/../basics/profile.sh"
-OUT=${1:-bus_stop.mp4}
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+DEFAULT_VID="$ROOT/samples/videos/solo_dance.mp4"
+OUT=${1:-$DEFAULT_VID}
 [ -s "$OUT" ] && exit 0
-gst-launch-1.0 -q filesrc location="$HERE/../../examples/assets/bus_stop.jpg" ! jpegdec ! videoconvert ! videoscale \
-  ! video/x-raw,format=NV12,width=1920,height=1080,pixel-aspect-ratio=1/1 ! imagefreeze num-buffers=300 \
-  ! video/x-raw,framerate=30/1 ! "$H264_ENC" control-rate=constant target-bitrate=4000000 ! h264parse \
-  ! mp4mux ! filesink location="$OUT" > /dev/null 2>&1
-echo "Made $OUT from examples/assets/bus_stop.jpg (2-person sample, 10 s 1080p30 H.264)"
+if [ -s "$DEFAULT_VID" ]; then
+  mkdir -p "$(dirname "$OUT")"
+  cp "$DEFAULT_VID" "$OUT"
+  exit 0
+fi
+echo "Sample video not found: $OUT" >&2
+echo "Download the sample videos from Hugging Face:" >&2
+echo '  hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/videos/*"' >&2
+exit 1

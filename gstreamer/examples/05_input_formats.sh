@@ -13,7 +13,7 @@
 #      Here we explicitly convert the decoded video to RGB with videoconvert to demonstrate
 #      the RGB path and show the extra CPU color-conversion cost vs direct NV12.
 #
-#   usage:  gstreamer/examples/05_input_formats.sh [INPUT.mp4=bus_stop.mp4]
+#   usage:  gstreamer/examples/05_input_formats.sh [INPUT.mp4=samples/videos/solo_dance.mp4]
 #           FORMAT=nv12 gstreamer/examples/05_input_formats.sh
 #           FORMAT=rgb  gstreamer/examples/05_input_formats.sh
 #           FORMAT=all  gstreamer/examples/05_input_formats.sh   # default: run both
@@ -24,7 +24,7 @@
 set -eu
 . "$(dirname "$0")/_common.sh"
 
-IN=${1:-bus_stop.mp4}
+IN=${1:-samples/videos/solo_dance.mp4}
 FORMAT=${FORMAT:-all}
 ANALYSIS_FPS=${ANALYSIS_FPS:-10}
 

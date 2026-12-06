@@ -12,10 +12,10 @@
 set -u
 . "$(dirname "$0")/_common.sh"
 if [ $# -eq 1 ] && [ -n "$1" ] && case "$1" in *[!0-9]*) false ;; *) true ;; esac; then
-  IN=bus_stop.mp4; N=$1
+  IN=samples/videos/solo_dance.mp4; N=$1
   "$HERE/_sample_video.sh" "$IN" || exit 1
 else
-  IN=${1:-bus_stop.mp4}; N=${2:-4}
+  IN=${1:-samples/videos/solo_dance.mp4}; N=${2:-4}
   [ -n "${1:-}" ] || "$HERE/_sample_video.sh" "$IN" || exit 1
 fi
 PORT=${PORT:-8554}; UDP_PORT=${UDP_PORT:-5600}; LOG=many_streams.log

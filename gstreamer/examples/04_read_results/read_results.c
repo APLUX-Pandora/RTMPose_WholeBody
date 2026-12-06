@@ -5,7 +5,7 @@
  * reads GstVideoRegionOfInterestMeta (ObjectDetection + PoseEstimation) on every 30th frame
  * in a pad probe.
  *   build:  gstreamer/examples/04_read_results/build.sh
- *   usage:  gstreamer/examples/04_read_results/read_results [INPUT.mp4=bus_stop.mp4]
+ *   usage:  gstreamer/examples/04_read_results/read_results [INPUT.mp4=samples/videos/solo_dance.mp4]
  *   env:    MODEL, DETECTOR, PRECISION, SCORE_THRESHOLD, MAX_DETECTIONS (as in 01)
  */
 #include <gst/gst.h>
@@ -98,7 +98,7 @@ int main(int argc, char **argv) {
     gst_object_unref(factory);
     gchar *here = g_path_get_dirname(argv[0]);
     gchar *examples = g_build_filename(here, "..", NULL);
-    const char *source = argc > 1 ? argv[1] : "bus_stop.mp4";
+    const char *source = argc > 1 ? argv[1] : "samples/videos/solo_dance.mp4";
     if (argc < 2) {
         gchar *cmd = g_strdup_printf("'%s/_sample_video.sh' '%s'", examples, source);
         g_free(shell(cmd));

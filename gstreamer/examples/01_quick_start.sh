@@ -3,8 +3,8 @@
 # One pipeline, served as an RTSP stream by the board:
 #   video file (looped) -> hardware decoder (NV12 GBM) -> pandorartmpose (fused NV12 NEON fast path) -> pandoraoverlay -> encoder -> RTSP
 #   Note: feed hardware-decoded NV12 directly into pandorartmpose (auto BT.601/BT.709); do not insert videoconvert to RGB.
-#   usage:  gstreamer/examples/01_quick_start.sh [INPUT.mp4=bus_stop.mp4]
-#           without INPUT, bus_stop.mp4 is made from examples/assets/bus_stop.jpg (2 people, 10 s 1080p30)
+#   usage:  gstreamer/examples/01_quick_start.sh [INPUT.mp4=samples/videos/solo_dance.mp4]
+#           without INPUT, samples/videos/solo_dance.mp4 is made from examples/assets/bus_stop.jpg (2 people, 10 s 1080p30)
 #   watch:  open rtsp://<board-ip>:8554/pose in VLC (Media > Open Network Stream) or with
 #           ffplay -rtsp_transport tcp rtsp://<board-ip>:8554/pose; open in one player at a time. Ctrl-C stops.
 #   env:    MODEL (default: models/rtmpose_s_wb270e), DETECTOR (default: models/rtmdet_nano_person),
@@ -12,7 +12,7 @@
 #           OVERLAY (default: pandoraoverlay), DRAW_BOXES (default: false), ANALYSIS_FPS (default: 10), PORT (default: 8554)
 set -eu
 . "$(dirname "$0")/_common.sh"
-IN=${1:-bus_stop.mp4}; PORT=${PORT:-8554}
+IN=${1:-samples/videos/solo_dance.mp4}; PORT=${PORT:-8554}
 [ -n "${1:-}" ] || "$HERE/_sample_video.sh" "$IN"
 loop_source "$IN"
 PIPELINE="$SRC ! $H264_DEC ! $HW_CAPS \
