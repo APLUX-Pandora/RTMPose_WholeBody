@@ -1,5 +1,5 @@
 #!/bin/bash
-# Ensures the default sample video exists (samples/videos/solo_dance.mp4 from Hugging Face).
+# Checks that the bundled default sample video exists (samples/videos/solo_dance.mp4).
 #   usage: gstreamer/examples/_sample_video.sh [TARGET.mp4=samples/videos/solo_dance.mp4]
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +12,5 @@ if [ -s "$DEFAULT_VID" ]; then
   cp "$DEFAULT_VID" "$OUT"
   exit 0
 fi
-echo "Sample video not found: $OUT" >&2
-echo "Download the sample videos from Hugging Face:" >&2
-echo '  hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/videos/*"' >&2
+echo "Sample video not found: $OUT (expected bundled $DEFAULT_VID)" >&2
 exit 1

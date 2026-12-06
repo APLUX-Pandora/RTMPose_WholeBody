@@ -16,7 +16,6 @@ video file ─► hardware decoder ─► pandorartmpose ─► pandoraoverlay �
 On the board, from the Demo root, after [Install](../README.md#1-install) and [Get the model](../README.md#2-get-the-model), download the sample videos and run the quick start:
 
 ```bash
-hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/videos/*"
 source gstreamer/setup_env.sh          # makes the elements loadable
 gstreamer/examples/01_quick_start.sh samples/videos/duo_workout.mp4
 ```

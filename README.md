@@ -56,11 +56,6 @@ For a private model, run `hf auth login` first.
 hf download APLUX-Pandora/RTMPose_WholeBody --local-dir models --include "rtmpose_s_wb270e/model.json" --include "rtmpose_s_wb270e/qcs8550/w8a16/*" --include "rtmdet_nano_person/model.json" --include "rtmdet_nano_person/qcs8550/w8a16/*"
 ```
 
-Download the sample videos for the GStreamer Web Demo and GStreamer examples (`samples/videos/solo_dance.mp4` and `samples/videos/duo_workout.mp4`):
-
-```bash
-hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/videos/*"
-```
 
 ## 3. Run the Web Demo
 

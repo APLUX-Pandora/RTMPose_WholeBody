@@ -329,7 +329,7 @@ async function init() {
         fillSamples();
         setStatus(`16 sample streams are ready (${info.samples.join(' + ')}). Click Start, then open the RTSP addresses in VLC.`);
       } else {
-        setStatus('No sample videos found in samples/videos/. Run: hf download APLUX-Pandora/RTMPose_WholeBody --local-dir . --include "samples/videos/*" (or upload MP4 videos below).', true);
+        setStatus('No sample videos found in samples/videos/ (upload MP4 videos or enter an RTSP URL below).', true);
       }
     }
     if (info.session?.analysis_fps != null) {
