@@ -13,13 +13,16 @@ Most applications do not need this page. When you load a model without `runtime=
 | Priority | `"normal"` |
 | NPU device | `0` |
 
-The recommended CPUs are QCS8625: CPU 2, 3, 7 (`0x8c`); QCS8275: CPU 1, 2, 3 (`0x0e`); all other SoCs, including QCS8550 and QCS9075: CPU 5, 6, 7 (`0xe0`). (On 6-core QCS8550 boards, the default is CPU 3, 4, 5 (`0x38`).)
+The recommended CPUs are QCS8625: CPU 2, 3, 7 (`0x8c`); QCS8275: CPU 1, 2, 3 (`0x0e`); all other SoCs, including QCS8550 and QCS9075: CPU 5, 6, 7 (`0xe0`).
 
 ## Options
 
 | Option | Values |
 | --- | --- |
 | `CpuOptions.affinity` | `"default"`, or a nonempty list of CPU IDs such as `[1, 2, 3]`. The CPUs must exist, be online and be allowed for the process. |
+| `CpuOptions.audio_affinity` | Optional (`None` or `"default"` inherits `affinity`), or a nonempty list of CPU IDs for host audio preprocessing. |
+| `CpuOptions.video_affinity` | Optional (`None` or `"default"` inherits `affinity`), or a nonempty list of CPU IDs for host video preprocessing. |
+| `CpuOptions.vision_affinity` | Optional (`None` or `"default"` inherits `affinity`), or a nonempty list of CPU IDs for host vision/image preprocessing. |
 | `QnnOptions.performance_mode` | One of the performance modes below. |
 | `QnnOptions.priority` | `"low"`, `"normal"`, `"normal_high"` or `"high"`. |
 | `QnnOptions.device_id` | An NPU device ID available on the target, for example `1` for the second NPU on QCS9075. |
@@ -42,6 +45,9 @@ The modes are listed from highest performance to lowest power. The SDK applies t
 | Option | Supported values |
 | --- | --- |
 | `CpuOptions.affinity` | All values above |
+| `CpuOptions.audio_affinity` | All values above (accepted by Runtime; not used by this image/pose SDK) |
+| `CpuOptions.video_affinity` | All values above (accepted by Runtime; not used by this image/pose SDK) |
+| `CpuOptions.vision_affinity` | All values above |
 | `QnnOptions.performance_mode` | All 10 modes above |
 | `QnnOptions.priority` | All 4 priorities above |
 | `QnnOptions.device_id` | Any NPU device ID present on the target device (`0` on single-NPU SoCs; `0` or `1` on dual-NPU QCS9075); unavailable device IDs raise `RuntimeError` |
@@ -68,7 +74,10 @@ with Runtime(cpu=CpuOptions(affinity="default"),
 | --- | --- |
 | `soc_id` | Detected SoC ID, or `None` |
 | `cpu_affinity` | Requested affinity |
-| `cpu_mask` | Submitted CPU mask, such as `"0x38"` or `"0xe0"` |
+| `cpu_mask` | Submitted CPU mask, such as `"0xe0"` |
+| `audio_cpu_affinity`, `audio_cpu_mask` | Audio preprocessing affinity and resolved CPU mask (equals `cpu_mask` when `"default"`) |
+| `video_cpu_affinity`, `video_cpu_mask` | Video preprocessing affinity and resolved CPU mask (equals `cpu_mask` when `"default"`) |
+| `vision_cpu_affinity`, `vision_cpu_mask` | Vision/image preprocessing affinity and resolved CPU mask (equals `cpu_mask` when `"default"`) |
 | `performance_mode`, `priority`, `device_id` | Submitted QNN settings |
 | `rpc_control_latency_us`, `rpc_polling_time_us` | Submitted RPC settings |
 

@@ -1,12 +1,13 @@
 #!/usr/bin/python3
-"""04 Read whole-body poses of pandorartmpose in your own Python code.
+"""04 Read whole-body poses from the v2 three-element chain in your own Python code.
 
-Builds the pipeline of 01 without the encoder (hardware-decoded NV12 GBM feeding directly
-into pandorartmpose on its fused NV12 NEON fast path, without videoconvert to RGB), and reads
-the person boxes and 133-keypoint whole-body poses attached to every frame
-(GstVideoRegionOfInterestMeta with ObjectDetection and PoseEstimation parameters) in a pad probe.
+Builds the straight-line pipeline of 01 without the encoder (hardware-decoded NV12 GBM feeding
+directly into pandorartmposepreproc -> pandorartmposeinfer -> pandorartmposepost, without
+videoconvert to RGB), and reads the person boxes and 133-keypoint whole-body poses attached to
+every frame (GstVideoRegionOfInterestMeta with ObjectDetection and PoseEstimation parameters)
+in a pad probe.
   usage:  /usr/bin/python3 gstreamer/examples/04_read_results/read_results.py [INPUT.mp4=samples/videos/solo_dance.mp4]
-  env:    MODEL, DETECTOR, PRECISION, SCORE_THRESHOLD, MAX_DETECTIONS (as in 01)
+  env:    MODEL, DETECTOR, PRECISION, BACKEND, INTERVAL, DEVICE_ID, SCORE_THRESHOLD, MAX_DETECTIONS (as in 01)
 """
 import os
 import pathlib
@@ -71,22 +72,27 @@ def on_frame(pad, info, counter):
 
 def main():
     Gst.init(None)
-    if Gst.ElementFactory.find("pandorartmpose") is None:
-        sys.exit("pandorartmpose cannot be loaded; run first: source gstreamer/setup_env.sh")
+    for elem in ("pandorartmposepreproc", "pandorartmposeinfer", "pandorartmposepost"):
+        if Gst.ElementFactory.find(elem) is None:
+            sys.exit(f"{elem} cannot be loaded; run first: source gstreamer/setup_env.sh")
     source = sys.argv[1] if len(sys.argv) > 1 else "samples/videos/solo_dance.mp4"
-    if len(sys.argv) < 2:
-        subprocess.run([str(EXAMPLES / "_sample_video.sh"), source], check=True)
+    if not pathlib.Path(source).is_file():
+        sys.exit(f"input video not found: {source}")
     demo_root = EXAMPLES.parents[1]
     model = os.environ.get("MODEL", str(demo_root / "models" / "rtmpose_s_wb270e"))
     detector = os.environ.get("DETECTOR", str(demo_root / "models" / "rtmdet_nano_person"))
     precision = os.environ.get("PRECISION") or "w8a16"
+    backend = os.environ.get("BACKEND") or "auto"
+    interval = os.environ.get("INTERVAL") or "0"
+    device_id = os.environ.get("DEVICE_ID") or "0"
     score_thr = os.environ.get("SCORE_THRESHOLD") or "0.5"
     max_det = os.environ.get("MAX_DETECTIONS") or "32"
     decoder, caps = board_profile()
     pipeline = Gst.parse_launch(
-        f'filesrc location="{source}" ! qtdemux ! h264parse ! {decoder} ! {caps} '
-        f'! pandorartmpose model="{model}" detector="{detector}" precision={precision} '
-        f'score-threshold={score_thr} max-detections={max_det} ! fakesink name=sink')
+        f'filesrc location="{source}" ! qtdemux ! h264parse ! {decoder} ! {caps} ! queue '
+        f'! pandorartmposepreproc backend={backend} interval={interval} ! queue '
+        f'! pandorartmposeinfer model="{model}" detector="{detector}" precision={precision} device-id={device_id} ! queue '
+        f'! pandorartmposepost score-threshold={score_thr} max-detections={max_det} ! fakesink name=sink')
 
     counter = [0]
     pipeline.get_by_name("sink").get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, on_frame, counter)

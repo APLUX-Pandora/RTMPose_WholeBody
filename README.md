@@ -98,7 +98,7 @@ More in the [Python API](sdk/PYTHON_API.md) and [examples](examples/README.md).
 
 ## 5. GStreamer
 
-`pandorartmpose` adds 133-keypoint whole-body pose estimation to video pipelines built from the board's hardware elements. Decode a video, estimate poses, draw skeletons with `pandoraoverlay`, and stream over RTSP:
+`pandorartmposepreproc`, `pandorartmposeinfer`, and `pandorartmposepost` add three-stage pipelined 133-keypoint whole-body pose estimation to video pipelines built from the board's hardware elements. Decode a video, estimate poses, draw skeletons with `pandoraoverlay`, and stream over RTSP:
 
 ```bash
 source gstreamer/setup_env.sh
@@ -115,7 +115,7 @@ Open the printed `rtsp://` address in VLC or ffplay on your computer. More in th
 - [C ABI](docs/C_ABI.md): native integration
 - [Examples](examples/README.md): runnable Python and C examples
 - [GStreamer guide](gstreamer/README.md): hardware video pipelines, basics and multi-stream examples
-- [GStreamer plugin API](gstreamer/PLUGIN_API.md): `pandorartmpose` and `pandoraoverlay` pads, properties and metadata
+- [GStreamer plugin API](gstreamer/PLUGIN_API.md): `pandorartmposepreproc`, `pandorartmposeinfer`, `pandorartmposepost` and `pandoraoverlay` pads, properties and metadata
 - [Web Demo guide](demo/README.md): standalone Python single-image and GStreamer multi-stream Web UIs
 
 ## License

@@ -36,7 +36,7 @@
         <label class="slider">Detector <select id="v-detector"></select></label>
         <label class="slider">Score ≥ <input id="score" type="range" min="0.05" max="0.95" step="0.05" value="0.50"><span id="score-value">0.50</span></label>
         <label class="slider">Max <select id="max-det"><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option><option value="16">16</option><option value="32" selected>32</option></select></label>
-        <label class="slider">Analysis FPS <select id="analysis-fps"><option value="120" selected>Full</option><option value="15">15</option><option value="10">10</option><option value="5">5</option><option value="1">1</option></select></label>
+        <label class="slider">Interval <select id="interval"><option value="0" selected>Every frame (0)</option><option value="1">Skip 1 (1)</option><option value="2">Skip 2 (2)</option></select></label>
         <button id="start" class="button primary" disabled>Start <span aria-hidden="true">▶</span></button><button id="stop" class="button secondary" hidden>Stop</button>
       </div>
     </div>

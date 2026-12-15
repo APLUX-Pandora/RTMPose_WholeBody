@@ -15,7 +15,7 @@ def main() -> None:
     parser.add_argument("--model", default="models/rtmpose_s_wb270e", help="Pose size folder")
     parser.add_argument("--detector", default="models/rtmdet_nano_person", help="Companion person detector folder")
     parser.add_argument("--precision", default="w8a16", help="Pose precision (default: w8a16)")
-    parser.add_argument("--detector-precision", default=None, help="Companion detector precision (default: same as --precision)")
+    parser.add_argument("--detector-precision", default=None, help="Companion detector precision (default: detector default_precision)")
     parser.add_argument("--score-threshold", type=float, default=0.5, help="Person detection threshold in (0, 1]")
     parser.add_argument("--iou-threshold", type=float, default=0.5, help="Person NMS IoU threshold in [0, 1]")
     parser.add_argument("--max-detections", type=int, default=32, help="Maximum persons per image (1..300)")

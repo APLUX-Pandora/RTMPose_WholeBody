@@ -6,19 +6,24 @@ DEMO_ROOT=$(cd "$HERE/../.." && pwd)
 MODEL=${MODEL:-$DEMO_ROOT/models/rtmpose_s_wb270e}
 DETECTOR=${DETECTOR:-$DEMO_ROOT/models/rtmdet_nano_person}
 PRECISION=${PRECISION:-w8a16}
+DETECTOR_PRECISION=${DETECTOR_PRECISION:-}
 SCORE_THRESHOLD=${SCORE_THRESHOLD:-0.5}
+IOU_THRESHOLD=${IOU_THRESHOLD:-0.5}
 MAX_DETECTIONS=${MAX_DETECTIONS:-32}
+BACKEND=${BACKEND:-auto}
+INTERVAL=${INTERVAL:-0}
+DEVICE_ID=${DEVICE_ID:-0}
 OVERLAY=${OVERLAY:-pandoraoverlay}
 DRAW_BOXES=${DRAW_BOXES:-false}
+QUEUE=${QUEUE:-"queue max-size-buffers=2 max-size-bytes=0 max-size-time=0"}
 
-if ! gst-inspect-1.0 pandorartmpose > /dev/null 2>&1; then
-  echo "pandorartmpose cannot be loaded; run first: source gstreamer/setup_env.sh" >&2
-  exit 1
-fi
-if ! gst-inspect-1.0 "$OVERLAY" > /dev/null 2>&1; then
-  echo "$OVERLAY cannot be loaded; run first: source gstreamer/setup_env.sh" >&2
-  exit 1
-fi
+for _elem in pandorartmposepreproc pandorartmposeinfer pandorartmposepost "$OVERLAY"; do
+  if ! gst-inspect-1.0 "$_elem" > /dev/null 2>&1; then
+    echo "$_elem cannot be loaded; run first: source gstreamer/setup_env.sh" >&2
+    exit 1
+  fi
+done
+unset _elem
 
 # summarize LOG: "<analyzed> frames analyzed, <n> persons in the last one"
 summarize() {
@@ -31,9 +36,12 @@ show_errors() { grep -m3 -E "ERROR|error:|refused|not licensed" "$1" >&2 || true
 
 # loop_source INPUT.mp4: sets SRC to a source that plays the video in a loop in real time.
 loop_source() {
-  local h264="${1%.*}.h264" rate
+  [ -s "$1" ] || { echo "Input video not found: $1" >&2; exit 1; }
+  local base h264 rate
+  base=$(basename "$1" .mp4)
+  h264="/tmp/pandora-rtmpose-${base}.h264"
   rate=$(GST_PLUGIN_FEATURE_RANK="${H264_DEC}:MAX" gst-discoverer-1.0 "$1" 2> /dev/null | grep -m1 -oE "Frame rate: [0-9]+/[0-9]+" | cut -d" " -f3)
-  [ -n "$rate" ] && [ "${rate%/*}" != 0 ] || rate=30/1
+  [ -n "$rate" ] && [ "${rate%/*}" != 0 ] || rate=25/1
   [ -s "$h264" ] || gst-launch-1.0 -q filesrc location="$1" ! qtdemux ! h264parse \
     ! video/x-h264,stream-format=byte-stream,alignment=au ! filesink location="$h264" > /dev/null 2>&1 \
     || { echo "cannot read the H.264 video in $1" >&2; exit 1; }

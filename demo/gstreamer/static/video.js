@@ -120,7 +120,7 @@ function refresh() {
   showAllModels();
   $('v-detector').disabled = $('score').disabled = $('max-det').disabled = running;
   $('fill4').disabled = running || !hasSamples;
-  $('analysis-fps').disabled = !info?.available;
+  $('interval').disabled = !info?.available;
   $('inputs-count').textContent = `${n} of ${MAX} inputs`;
   if (!running) $('inputs-title').textContent = n ? `${n} stream${n > 1 ? 's' : ''}` : 'Up to 16 streams';
 }
@@ -143,7 +143,7 @@ async function start() {
   showLoading(inputs);
   try {
     const response = await fetch('/api/video/start', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({inputs, detector: $('v-detector').value, max_detections: Number($('max-det').value), keypoint_threshold: 0.3, score_threshold: Number($('score').value), analysis_fps: Number($('analysis-fps').value)})});
+      body: JSON.stringify({inputs, detector: $('v-detector').value, max_detections: Number($('max-det').value), keypoint_threshold: 0.3, score_threshold: Number($('score').value), interval: Number($('interval').value)})});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `Start failed (${response.status})`);
     begin();
@@ -179,18 +179,18 @@ async function select(i) {
   setStatus(response.ok ? `Zoom shows stream ${i + 1}.` : data.error, !response.ok);
 }
 
-async function setAnalysisFps() {
+async function setIntervalValue() {
   if (!running) return;
-  const fps = Number($('analysis-fps').value);
-  const label = $('analysis-fps').selectedOptions[0]?.textContent || `${fps}`;
+  const iv = Number($('interval').value);
+  const label = $('interval').selectedOptions[0]?.textContent || `${iv}`;
   try {
-    const response = await fetch('/api/video/analysis-fps', {
+    const response = await fetch('/api/video/interval', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({analysis_fps: fps}),
+      body: JSON.stringify({interval: iv}),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
-    setStatus(`Analysis FPS set to ${label}.`);
+    setStatus(`Inference interval set to ${label}.`);
   } catch (error) { setStatus(error.message, true); }
 }
 
@@ -288,9 +288,9 @@ async function poll() {
     const z = stats.streams[stats.zoom];
     $('o-zoom').textContent = z ? `Stream ${stats.zoom + 1}: ${z.name.split('/').pop()}` : 'The stream chosen below';
     $('clients').textContent = `${stats.outputs.overview.clients + stats.outputs.zoom.clients} player(s) connected`;
-    $('pipeline').textContent = stats.pipeline.replace(/ (?=(multifilesrc|rtspsrc|rtmp2src|input-selector|qtivcomposer|pandorartmpose|pose\d+\.src_))/g, '\n');
+    $('pipeline').textContent = stats.pipeline.replace(/ (?=(multifilesrc|rtspsrc|rtmp2src|input-selector|qtivcomposer|compositor|pandorartmpose|pose\d+\.src_))/g, '\n');
     drawGrid(rates, analyses); drawLoad();
-    if (stats.state === 'playing' && !$('status').textContent.startsWith('Zoom') && !$('status').textContent.startsWith('Analysis FPS') && !$('status').classList.contains('error')) setStatus('Running. Open the addresses above in VLC; click a stream to show it on Zoom.');
+    if (stats.state === 'playing' && !$('status').textContent.startsWith('Zoom') && !$('status').textContent.startsWith('Interval') && !$('status').classList.contains('error')) setStatus('Running. Open the addresses above in VLC; click a stream to show it on Zoom.');
   } catch { setStatus('Cannot reach the Demo.', true); }
   if (running) timer = setTimeout(poll, 1000);
 }
@@ -305,7 +305,7 @@ async function init() {
     renderSlots();
   };
   $('start').onclick = start; $('stop').onclick = stop;
-  $('analysis-fps').onchange = setAnalysisFps;
+  $('interval').onchange = setIntervalValue;
   for (const button of document.querySelectorAll('.copy')) {
     button.onclick = async () => {
       const target = $(button.dataset.target), text = target.textContent;
@@ -332,9 +332,9 @@ async function init() {
         setStatus('No sample videos found in samples/videos/ (upload MP4 videos or enter an RTSP URL below).', true);
       }
     }
-    if (info.session?.analysis_fps != null) {
-      const val = String(Math.round(info.session.analysis_fps));
-      if ([...$('analysis-fps').options].some(o => o.value === val)) $('analysis-fps').value = val;
+    if (info.session?.interval != null) {
+      const val = String(Math.round(info.session.interval));
+      if ([...$('interval').options].some(o => o.value === val)) $('interval').value = val;
     }
     if (info.running) begin();
   } catch { $('connection').textContent = 'Offline'; setStatus('Cannot reach the Demo.', true); }

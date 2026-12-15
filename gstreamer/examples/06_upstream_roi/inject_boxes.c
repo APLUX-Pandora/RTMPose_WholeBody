@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Upstream ROI example: attach external person boxes as GstVideoRegionOfInterestMeta
- * on a pad probe and feed them into pose-only `pandorartmpose` (no `detector=` property).
+ * on a pad probe and feed them into pose-only pandorartmposepreproc -> pandorartmposeinfer
+ * (no `detector=` property) -> pandorartmposepost.
  *
  * Usage:
  *   ./inject_boxes <input.mp4> <pose_model_dir> <precision> [x1,y1,x2,y2 ...]
@@ -68,26 +69,49 @@ int main(int argc, char **argv) {
             }
         }
     } else {
-        /* Default two person boxes on 1920x1080 bus_stop.mp4 */
-        ctx.boxes[0] = (BoxRect){926, 74, 295, 943};
-        ctx.boxes[1] = (BoxRect){548, 114, 439, 920};
-        ctx.count = 2;
+        /* Default person box on 1280x720 samples/videos/solo_dance.mp4 */
+        ctx.boxes[0] = (BoxRect){420, 60, 440, 620};
+        ctx.count = 1;
     }
 
     gst_init(&argc, &argv);
 
-    const char *h264_dec = getenv("H264_DEC");
-    if (!h264_dec || !*h264_dec) h264_dec = "qtic2vdec";
-    const char *hw_caps = getenv("HW_CAPS");
-    if (!hw_caps || !*hw_caps) hw_caps = "video/x-raw(memory:GBM),format=NV12";
+    const char *env_dec = getenv("H264_DEC");
+    const char *env_caps = getenv("HW_CAPS");
+    gchar *decoder = NULL;
+    if (env_dec && *env_dec && env_caps && *env_caps) {
+        decoder = g_strdup_printf("%s ! %s", env_dec, env_caps);
+    } else {
+        gchar *here = g_path_get_dirname(argv[0]);
+        gchar *profile = g_build_filename(here, "..", "..", "basics", "profile.sh", NULL);
+        gchar *cmd = g_strdup_printf("bash -c '. \"%s\"; printf \"%%s ! %%s\" \"$H264_DEC\" \"$HW_CAPS\"'", profile);
+        gchar *out = NULL;
+        gint status = 0;
+        if (g_spawn_command_line_sync(cmd, &out, NULL, &status, NULL) && status == 0 && out && *out) {
+            decoder = g_strstrip(out);
+        } else {
+            g_free(out);
+        }
+        g_free(cmd);
+        g_free(profile);
+        g_free(here);
+    }
+    if (!decoder || !*decoder) {
+        fprintf(stderr, "Failed to resolve decoder from basics/profile.sh; set H264_DEC and HW_CAPS or run from examples/06_upstream_roi.\n");
+        g_free(decoder);
+        return 1;
+    }
 
     char desc[2048];
     snprintf(desc, sizeof(desc),
-             "filesrc location=\"%s\" ! qtdemux ! h264parse ! %s ! %s ! "
-             "identity name=inject ! "
-             "pandorartmpose name=pose model=\"%s\" precision=\"%s\" analysis-fps=10 post-messages=true ! "
+             "filesrc location=\"%s\" ! qtdemux ! h264parse ! %s ! "
+             "identity name=inject ! queue ! "
+             "pandorartmposepreproc ! queue ! "
+             "pandorartmposeinfer model=\"%s\" precision=\"%s\" ! queue ! "
+             "pandorartmposepost post-messages=true ! "
              "pandoraoverlay draw-boxes=false ! fakesink sync=false",
-             input_mp4, h264_dec, hw_caps, model_dir, precision);
+             input_mp4, decoder, model_dir, precision);
+    g_free(decoder);
 
     GError *err = NULL;
     GstElement *pipeline = gst_parse_launch(desc, &err);
@@ -147,7 +171,7 @@ int main(int argc, char **argv) {
     gst_object_unref(pipeline);
 
     if (exit_code != 0) return exit_code;
-    printf("Pose-only pandorartmpose (upstream %d ROI boxes): %d frames analyzed | last: count=%u, det-ms=%.3f, pose-ms=%.3f\n",
+    printf("Pose-only pandorartmposepreproc/infer/post (upstream %d ROI boxes): %d frames analyzed | last: count=%u, det-ms=%.3f, pose-ms=%.3f\n",
            ctx.count, msg_count, last_persons, last_det_ms, last_pose_ms);
     if (msg_count == 0 || last_det_ms != 0.0 || last_persons != (guint)ctx.count) {
         fprintf(stderr, "Unexpected result: msg_count=%d det-ms=%.3f count=%u expected=%d\n",

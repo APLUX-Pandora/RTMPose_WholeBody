@@ -1,16 +1,9 @@
 #!/bin/bash
-# 06 External detector (YOLOv5s -> pose-only pandorartmpose):
+# 06 External detector (upstream ROI -> pose-only pandorartmposepreproc/infer/post):
 #
-# Built-in detector vs external detector in GStreamer:
-#   1) Built-in RTMDet-nano (default in 01_quick_start.sh):
-#        DETECTOR=models/rtmdet_nano_person gstreamer/examples/01_quick_start.sh
-#   2) Built-in RTMDet-m (higher person recall, same element):
-#        DETECTOR=models/rtmdet_m_person gstreamer/examples/01_quick_start.sh
-#   3) External QNN detector (this script, using YOLOv5s as an example):
-#        Because Qualcomm QNN allows one HTP runtime per process, run the external QNN detector
-#        (pandora_yolov5) in Process 1 to produce person [x1, y1, x2, y2] boxes, and pass those
-#        boxes into Process 2 where a pad probe attaches GstVideoRegionOfInterestMeta onto each
-#        NV12 frame for pose-only `pandorartmpose` (NO `detector=` property, det-ms=0.0).
+# Omit the `detector=` property on `pandorartmposeinfer` to run pose-only mode:
+# `pandorartmposepreproc` crops upstream `GstVideoRegionOfInterestMeta` person boxes and feeds
+# them directly into `pandorartmposeinfer` -> `pandorartmposepost` (det-ms=0.0).
 #
 #   usage:
 #     gstreamer/examples/06_with_yolov5.sh                         # uses default sample boxes if YOLOV5_REPO is unset
@@ -26,7 +19,7 @@ set -eu
 . "$(dirname "$0")/_common.sh"
 
 IN=${1:-samples/videos/solo_dance.mp4}
-[ -n "${1:-}" ] || "$HERE/_sample_video.sh" "$IN"
+[ -s "$IN" ] || { echo "Input video not found: $IN" >&2; exit 1; }
 
 ROI_DIR="$HERE/06_upstream_roi"
 [ -x "$ROI_DIR/inject_boxes" ] || "$ROI_DIR/build.sh"
@@ -64,9 +57,9 @@ PYEOF
     exit 1
   fi
 else
-  echo "[Standalone mode] YOLOV5_REPO not set; using built-in sample person boxes (pass YOLOV5_REPO=/path/to/YOLOv5 to run live YOLOv5s)."
+  echo "[Standalone mode] YOLOV5_REPO not set; using built-in sample person box (pass YOLOV5_REPO=/path/to/YOLOv5 to run live YOLOv5s)."
 fi
 
-echo "[Process 2] Running pose-only pandorartmpose ($MODEL, $PRECISION, NO detector= property)..."
+echo "[Process 2] Running pose-only pandorartmposepreproc/infer/post ($MODEL, $PRECISION, NO detector= property)..."
 export H264_DEC HW_CAPS
 exec "$ROI_DIR/inject_boxes" "$IN" "$MODEL" "$PRECISION" "${BOX_ARGS[@]}"

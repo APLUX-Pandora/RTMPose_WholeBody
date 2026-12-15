@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 #define PRTM_API __attribute__((visibility("default")))
-#define PRTM_VERSION "1.0.0"
+#define PRTM_VERSION "1.1.0"
 
 /* Largest number of items in one native NPU batch call. */
 #define PRTM_MAX_BATCH 32u
@@ -132,6 +132,70 @@ PRTM_API int prtm_detector_detect_batch(prtm_detector_t *detector, const prtm_im
                                         float score_threshold, float iou_threshold, uint32_t max_detections,
                                         prtm_det_list_t *out);
 PRTM_API int prtm_detector_close(prtm_detector_t *detector);
+
+/* Low-level tensor/spec interfaces used by split GStreamer preproc/infer/post elements. */
+typedef enum {
+    PRTM_DTYPE_U8 = 0,
+    PRTM_DTYPE_U16 = 1,
+    PRTM_DTYPE_F32 = 2
+} prtm_dtype_t;
+
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    uint32_t channels;
+    prtm_dtype_t dtype;
+    float scale;
+    int32_t offset;
+    float mean[3];
+    float std_dev[3];
+    uint8_t to_rgb;
+    uint8_t pad_value;
+    size_t tensor_bytes;
+} prtm_input_spec_t;
+
+typedef struct {
+    uint32_t num_keypoints;
+    uint32_t simcc_x_dim;
+    uint32_t simcc_y_dim;
+    float simcc_split_ratio;
+    float bbox_padding;
+    uint32_t input_width;
+    uint32_t input_height;
+    prtm_dtype_t x_dtype;
+    float x_scale;
+    int32_t x_offset;
+    size_t x_bytes;
+    prtm_dtype_t y_dtype;
+    float y_scale;
+    int32_t y_offset;
+    size_t y_bytes;
+} prtm_pose_output_spec_t;
+
+typedef struct {
+    float cx;
+    float cy;
+    float sw;
+    float sh;
+} prtm_affine_meta_t;
+
+PRTM_API int prtm_detector_input_spec(const prtm_detector_t *detector, prtm_input_spec_t *out);
+PRTM_API int prtm_detector_detect_tensors_batch(
+    prtm_detector_t *detector, const void *input_tensors, size_t count,
+    const uint32_t *src_widths, const uint32_t *src_heights,
+    float score_threshold, float iou_threshold, uint32_t max_detections,
+    prtm_det_list_t *out);
+PRTM_API int prtm_model_input_spec(const prtm_model_t *model, prtm_input_spec_t *out);
+PRTM_API int prtm_model_output_spec(const prtm_model_t *model, prtm_pose_output_spec_t *out);
+PRTM_API int prtm_estimate_raw_batch(
+    prtm_model_t *model, const prtm_image_t *images, const prtm_bbox_t *bboxes,
+    size_t count, void *out_simcc_x, void *out_simcc_y, prtm_affine_meta_t *out_metas);
+PRTM_API int prtm_estimate_tensors_raw_batch(
+    prtm_model_t *model, const void *input_tensors, size_t count,
+    void *out_simcc_x, void *out_simcc_y);
+PRTM_API int prtm_decode_simcc(
+    const void *simcc_x, const void *simcc_y, const prtm_pose_output_spec_t *spec,
+    const prtm_affine_meta_t *meta, prtm_pose_t *out);
 
 #ifdef __cplusplus
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Standalone multi-stream GStreamer Web Demo for RTMPose WholeBody.
 
-Runs a single GStreamer pipeline (pandorartmpose + pandoraoverlay) for up to 16 streams
+Runs a single GStreamer pipeline (pandorartmposepreproc/infer/post + pandoraoverlay) for up to 16 streams
 and serves /overview and /zoom over RTSP.
 """
 from __future__ import annotations
@@ -144,7 +144,7 @@ class Video:
         probe_cmd = [
             self.python, "-c",
             "import gi; gi.require_version('Gst', '1.0'); from gi.repository import Gst; Gst.init(None); "
-            "print(all(Gst.ElementFactory.find(e) for e in ('pandorartmpose', 'pandoraoverlay')))",
+            "print(all(Gst.ElementFactory.find(e) for e in ('pandorartmposepreproc', 'pandorartmposeinfer', 'pandorartmposepost', 'pandoraoverlay')))",
         ]
         probe = subprocess.run(probe_cmd, capture_output=True, text=True, env=self._env())
         if probe.returncode != 0:
@@ -238,17 +238,17 @@ class Video:
             score = float(spec.get("score_threshold", 0.5))
             max_det = int(spec.get("max_detections", 32))
             kpt_thr = float(spec.get("keypoint_threshold", 0.3))
-            analysis_fps = float(spec.get("analysis_fps", 120.0))
+            interval = int(spec.get("interval", 0))
         except (TypeError, ValueError):
-            raise ValueError("Thresholds, max persons and analysis FPS must be numbers") from None
+            raise ValueError("Thresholds, max persons and interval must be numbers") from None
         if not 0 < score <= 1:
             raise ValueError("The score threshold must be in (0, 1]")
         if not 1 <= max_det <= 300:
             raise ValueError("Max persons must be in 1..300")
         if not 0 <= kpt_thr <= 100:
             raise ValueError("The keypoint threshold must be in [0, 100]")
-        if not 0.1 <= analysis_fps <= 120.0:
-            raise ValueError("Analysis FPS must be in [0.1, 120]")
+        if not 0 <= interval <= 1000:
+            raise ValueError("Interval must be in [0, 1000]")
 
         pairs = sorted({c for c in chosen if c}, key=chosen.index)
         estimators = []
@@ -271,7 +271,7 @@ class Video:
             "max_detections": max_det,
             "keypoint_threshold": kpt_thr,
             "draw_boxes": bool(spec.get("draw_boxes", False)),
-            "analysis_fps": analysis_fps,
+            "interval": interval,
         }
         with self.lock:
             self._stop()
@@ -327,8 +327,8 @@ class Video:
     def select(self, index):
         return self._call("POST", f"/select?i={int(index)}")
 
-    def set_analysis_fps(self, fps):
-        return self._call("POST", f"/analysis-fps?fps={float(fps):g}")
+    def set_interval(self, interval):
+        return self._call("POST", f"/interval?interval={int(interval)}")
 
     def _stop(self):
         proc, port = self.process, self.port
@@ -423,16 +423,16 @@ def make_app(video: Video) -> Flask:
             return jsonify(error="No video session"), 409
         return jsonify(result), (409 if result.get("error") else 200)
 
-    @app.post("/api/video/analysis-fps")
-    def video_analysis_fps():
+    @app.post("/api/video/interval")
+    def video_interval():
         data = request.get_json(force=True, silent=True) or {}
         try:
-            fps = float(data.get("analysis_fps"))
+            iv = int(data.get("interval"))
         except (TypeError, ValueError):
-            return jsonify(error="Analysis FPS must be a number"), 400
-        if not 0.1 <= fps <= 120.0:
-            return jsonify(error="Analysis FPS must be in [0.1, 120]"), 400
-        result = video.set_analysis_fps(fps)
+            return jsonify(error="Interval must be an integer"), 400
+        if not 0 <= iv <= 1000:
+            return jsonify(error="Interval must be in [0, 1000]"), 400
+        result = video.set_interval(iv)
         if result is None:
             return jsonify(error="No video session"), 409
         return jsonify(result), (409 if result.get("error") else 200)
